@@ -8,7 +8,7 @@
 set -eu
 REPO=${REPO:-aalizzwall/gvw_screener}
 DIR=${GVW_DIR:-$(cd "$(dirname "$0")/.." && pwd)}
-PI=${PI_BIN:-$HOME/.local/bin/pi-dev}
+PI=${PI_BIN:-$(which pi 2>/dev/null || echo "/usr/bin/pi")}
 
 [ -f "$DIR/.env" ] && export GEMINI_API_KEY=${GEMINI_API_KEY:-$(sed -n 's/^GEMINI_API_KEY="\([^"]*\)".*/\1/p' "$DIR/.env")}
 MODEL=${PI_MODEL:-$( [ -n "${GEMINI_API_KEY:-}" ] && echo google/gemini-4-hydrogen || echo splash/local/qwen3.8-flash-next-q2_0 )}
@@ -23,11 +23,26 @@ git checkout -q main && git pull -q
 issue=$(gh issue list -R "$REPO" --label ready-for-agent --state open --limit 1 --json number | jq -r '.[0].number // empty')
 if [ -n "$issue" ]; then
   if [ -z "${DRY_RUN:-}" ]; then
+    gh label create ready-for-grill -R "$REPO" -c d876e3 -d 'Needs human discussion before an agent acts' || true
     git checkout -q -B "fix/issue-$issue" main
-    "$PI" -p --no-session --model "$MODEL" \
-      "Fix GitHub issue #$issue in this repo. Minimal diff, keep all existing comments. Run tests with .venv/bin/python -m unittest discover -s tests; open a PR only if they pass: gh pr create -R $REPO -B main -H fix/issue-$issue -t 'fix: #$issue'."
-    gh label create in-progress -R "$REPO" -c ededed || true
-    gh issue edit "$issue" -R "$REPO" --remove-label ready-for-agent --add-label in-progress || true
+    out=$("$PI" -p --no-session --model "$MODEL" \
+      "Fix GitHub issue #$issue in this repo. Minimal diff, keep all existing comments. Run tests with .venv/bin/python -m unittest discover -s tests; open a PR only if they pass: gh pr create -R $REPO -B main -H fix/issue-$issue -t 'fix: #$issue'. If the issue needs a human decision instead of code, do not code and do not open a PR: print lines starting with GRILL: giving 2-4 numbered questions, the options you see, and your recommendation.")
+    grill=$(printf '%s\n' "$out" | sed -n '/GRILL:/,$p')
+    if [ -n "$grill" ]; then
+      gh issue edit "$issue" -R "$REPO" --remove-label ready-for-agent --add-label ready-for-grill
+      gh issue comment "$issue" -R "$REPO" --body "$grill"
+    else
+      gh label create in-progress -R "$REPO" -c ededed || true
+      gh issue edit "$issue" -R "$REPO" --remove-label ready-for-agent --add-label in-progress || true
+      pr=$(gh pr list -R "$REPO" --head "fix/issue-$issue" --state all --json number --jq '.[0].number // empty')
+      if [ -n "$pr" ] && gh pr checks "$pr" -R "$REPO" --watch; then
+        gh pr merge "$pr" -R "$REPO" --squash \
+          && gh issue close "$issue" -R "$REPO" --comment "Closed by agent loop: merged PR #${pr}." \
+          && gh issue edit "$issue" -R "$REPO" --remove-label in-progress || true
+      elif [ -n "$pr" ]; then
+        gh pr edit "$pr" -R "$REPO" --add-label ready-for-grill || true
+      fi
+    fi
   else
     echo "would fix issue #$issue on branch fix/issue-$issue with $MODEL"
   fi

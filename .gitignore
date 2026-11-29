@@ -35,6 +35,7 @@ gvw*_cron.py
 # Logs
 *.log
 logs/*.log
+logs/*.log.*
 !logs/.gitkeep
 run_log.txt
 
