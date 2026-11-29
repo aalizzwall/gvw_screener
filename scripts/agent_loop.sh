@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# ponytail agent loop: pi-dev fixes ready-for-agent issues, reviews open PRs.
-# Issue filing stays with the 00:00 workspace patrol; this loop only fixes + reviews.
+# ponytail agent loop: audits the repo into issues, fixes ready-for-agent issues,
+# merges their PRs when CI is green, reviews open PRs, and hands ambiguous items to
+# the ready-for-grill label.
 #
 #   systemd --user timer: gvw-patrol.timer (03:30 CST) -> gvw-patrol.service
 #   env:  PI_BIN, PI_MODEL (gemini-4-hydrogen if GEMINI_API_KEY
@@ -19,6 +20,16 @@ flock 9
 
 cd "$DIR"
 git checkout -q main && git pull -q
+
+# 0. Audit: keep the queue fed, only when it is thin so it cannot spam issues.
+open=$(gh issue list --label ready-for-agent --state open --json number | jq 'length')
+if [ "$open" -lt 3 ]; then
+  if [ -z "${DRY_RUN:-}" ]; then
+    "$PI" -p --no-session --model "$MODEL" /patrol-audit
+  else
+    echo "would run /patrol-audit (queue has $open ready-for-agent)"
+  fi
+fi
 
 # 1. Fix: oldest ready-for-agent issue -> branch -> pi-dev fix -> PR
 issue=$(gh issue list --label ready-for-agent --state open --limit 1 --json number | jq -r '.[0].number // empty')
