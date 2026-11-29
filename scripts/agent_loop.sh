@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# ponytail agent loop: audits the repo into issues, fixes ready-for-agent issues,
-# merges their PRs when CI is green, reviews open PRs, and hands ambiguous items to
-# the ready-for-grill label.
+# ponytail agent loop: audits the repo into tickets (/patrol-audit), implements
+# ready-for-agent issues (/agent-implement), merges their PRs when CI is green, reviews open
+# PRs (/agent-review), and hands ambiguous items to the ready-for-grill label.
 #
 #   systemd --user timer: gvw-patrol.timer (03:30 CST) -> gvw-patrol.service
 #   env:  PI_BIN, PI_MODEL (gemini-4-hydrogen if GEMINI_API_KEY
 #         is set, else local splash), GVW_DIR, DRY_RUN=1 for a plan-only run
 #   gh calls take no -R: this box's token only resolves the repo from the cwd.
 set -eu
-REPO=${REPO:-aalizzwall/gvw_screener}
 DIR=${GVW_DIR:-$(cd "$(dirname "$0")/.." && pwd)}
 PI=${PI_BIN:-$(which pi 2>/dev/null || echo "/usr/bin/pi")}
 
@@ -37,8 +36,7 @@ if [ -n "$issue" ]; then
   if [ -z "${DRY_RUN:-}" ]; then
     gh label create ready-for-grill -c d876e3 -d 'Needs human discussion before an agent acts' || true
     git checkout -q -B "fix/issue-$issue" main
-    out=$("$PI" -p --no-session --model "$MODEL" \
-      "Fix GitHub issue #$issue in this repo. Minimal diff, keep all existing comments. Run tests with .venv/bin/python -m unittest discover -s tests; open a PR only if they pass: git push -u origin fix/issue-$issue then gh pr create -B main -H fix/issue-$issue -t 'fix: #$issue'. If the issue needs a human decision instead of code, do not code and do not open a PR: print lines starting with GRILL: giving 2-4 numbered questions, the options you see, and your recommendation.")
+    out=$("$PI" -p --no-session --model "$MODEL" "/agent-implement $issue")
     grill=$(printf '%s\n' "$out" | sed -n '/GRILL:/,$p')
     if [ -n "$grill" ]; then
       gh issue edit "$issue" --remove-label ready-for-agent --add-label ready-for-grill
@@ -62,11 +60,10 @@ fi
 
 # 2. Review: open PRs without a ponytail-review comment get one verdict each
 for pr in $(gh pr list --state open --limit 5 --json number | jq -r '.[].number'); do
-  gh pr view "$pr" --json comments --jq '.comments[].body' | grep -q 'ponytail-review' && continue
+  gh pr view "$pr" --json comments --jq '.comments[].body' | grep -q 'code-review' && continue
   if [ -z "${DRY_RUN:-}" ]; then
-    verdict=$("$PI" -p --no-session --model "$MODEL" \
-      "Use the ponytail-review skill on PR #${pr} of $REPO (read it via gh pr diff ${pr}). Output only the review verdict.")
-    gh pr comment "$pr" --body "ponytail-review: $verdict"
+    verdict=$("$PI" -p --no-session --model "$MODEL" "/agent-review $pr")
+    gh pr comment "$pr" --body "code-review: $verdict"
   else
     echo "would review PR #${pr} with $MODEL"
   fi
