@@ -424,6 +424,31 @@ class ProviderResilienceTests(unittest.TestCase):
         self.assertEqual(fundamentals["financials"]["income_statement"]["revenue"], 1000)
         self.assertEqual(fundamentals["source"], "yahoo_finance")
 
+    def test_fetch_dividend_events_uses_yfinance_and_filters_the_window(self):
+        now = datetime.now()
+        dividends = {
+            datetime(2020, 1, 1): 1.0,                 # older than the window
+            now - timedelta(days=5): 0.0,              # no payout
+            now - timedelta(days=3): 1.5,
+            now + timedelta(days=4): 2.0,
+        }
+        fake_yfinance = ModuleType("yfinance")
+        fake_yfinance.Ticker = lambda symbol: type(
+            "FakeTicker", (), {"dividends": dividends if symbol.endswith(".TW") else {}}
+        )()
+        with patch.dict(sys.modules, {"yfinance": fake_yfinance}):
+            events = YahooAdapter().fetch_dividend_events("2330", days=400)
+        self.assertEqual(events, [
+            {"date": (now - timedelta(days=3)).date().isoformat(), "amount": 1.5},
+            {"date": (now + timedelta(days=4)).date().isoformat(), "amount": 2.0},
+        ])
+
+    def test_fetch_dividend_events_returns_empty_on_failure(self):
+        fake_yfinance = ModuleType("yfinance")
+        fake_yfinance.Ticker = lambda symbol: (_ for _ in ()).throw(RuntimeError("boom"))
+        with patch.dict(sys.modules, {"yfinance": fake_yfinance}):
+            self.assertEqual(YahooAdapter().fetch_dividend_events("2330"), [])
+
     def test_orchestrator_refreshes_and_persists_price_data(self):
         state = FakeState({
             "ticker": "2330",
