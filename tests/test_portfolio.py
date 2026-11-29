@@ -130,7 +130,7 @@ class FakeYahoo:
     def __init__(self, events):
         self.events = events
 
-    def fetch_dividend_events(self, ticker):
+    def fetch_dividend_events(self, ticker, days=400):
         return self.events.get(ticker, [])
 
 
