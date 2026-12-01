@@ -1,7 +1,7 @@
 # GVW Screener (Garrett Van Wagoner 台股量化選股與即時監控系統)
 
 <p align="left">
-  <a href="https://github.com/aalizzwall/gvw_screener/actions/workflows/deploy.yml"><img src="https://github.com/aalizzwall/gvw_screener/actions/workflows/deploy.yml/badge.svg" alt="CI Status"></a>
+  <a href="https://github.com/aalizzwall/gvw_screener/actions/workflows/ci.yml"><img src="https://github.com/aalizzwall/gvw_screener/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
   <a href="https://github.com/aalizzwall/gvw_screener/actions/workflows/codeql.yml"><img src="https://github.com/aalizzwall/gvw_screener/actions/workflows/codeql.yml/badge.svg" alt="CodeQL Status"></a>
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.11+-blue.svg" alt="Python Version"></a>
@@ -241,34 +241,11 @@ systemctl --user enable --now gvw_bot
 journalctl --user -u gvw_bot -f
 ```
 
-## 🚀 GitHub Actions 自動部署 (Self-hosted Runner)
+## 🚀 更新與部署
 
-`.github/workflows/deploy.yml` 會在 Pull Request 上執行測試；推送至 `main` 且測試通過後，會將程式部署到 production runner、安裝依賴並重啟 `gvw_bot`。手動執行 workflow 也只會在 `main` 分支部署。
+部署為手動：在 bot 主機 `git pull` 後重啟服務（`systemctl --user restart gvw_bot`），或在 Telegram 執行 `/update` 一鍵完成。GitHub Actions 僅執行 CI 測試與安全掃描，不部署。
 
 Dependabot 每週檢查根目錄與 dashboard 的 Python 套件及 GitHub Actions，將各套件管理器的版本更新合併為單一 PR；安全漏洞更新仍由 GitHub Dependabot security updates 即時處理。
-
-一次性設定：
-
-1. 在 GitHub Repository 的 **Settings → Actions → Runners**，確認 runner 帶有 `self-hosted`、`Linux`、`ARM64` labels。runner 必須在部署主機上以 `pi` 使用者執行；workflow 會拒絕其他使用者。
-2. 在 Raspberry Pi 安裝部署需求：
-   ```bash
-   sudo apt update
-   sudo apt install -y rsync python3-venv
-   ```
-3. 在主機建立 `/home/pi/.hermes/gvw_screener/.env`，設定所需的 Telegram 與資料來源憑證，並限制檔案權限：
-   ```bash
-   mkdir -p /home/pi/.hermes/gvw_screener
-   nano /home/pi/.hermes/gvw_screener/.env
-   chmod 600 /home/pi/.hermes/gvw_screener/.env
-   ```
-   部署會保留 `.env`、`data/`、`logs/` 與資料庫檔案。
-4. 讓 `pi` 的 systemd user manager 在登出後仍運作：
-   ```bash
-   sudo loginctl enable-linger pi
-   ```
-5. 推送 workflow 後，首次部署會安裝 user service、建立 `.venv`、安裝依賴並啟動服務。
-
-Workflow 僅對 `main` 的 push 和手動執行觸發部署，不會在 Pull Request 中執行 self-hosted runner。請保護 `main` 分支，並限制可修改 workflow 或合併程式碼的人員。
 
 若部署目錄沒有 `universe.json`，首次採集會從 TWSE 與 TPEx 官方 OpenAPI 載入上市及上櫃公司清單並保存。任一來源不可用或回傳無效資料時，採集工作會報錯，不會寫入不完整清單。
 
