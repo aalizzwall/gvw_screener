@@ -1667,12 +1667,31 @@ class TelegramBotHandler:
             except Exception as e:
                 logger.error(f"Failed to register owner menu: {e}")
 
+    def _skip_backlog(self):
+        # Issue #125: a restarted process starts with last_update_id=0 while Telegram
+        # still buffers recent updates, so the fresh bot reprocesses messages it
+        # already answered. Sync the offset to the newest buffered update first.
+        if not self.token:
+            return
+        try:
+            r = requests.get(
+                f"https://api.telegram.org/bot{self.token}/getUpdates",
+                timeout=20,
+            )
+            if r.status_code == 200:
+                ids = [u.get("update_id", 0) for u in r.json().get("result", [])]
+                if ids:
+                    self.last_update_id = max(ids)
+        except Exception as e:
+            logger.warning(f"Could not sync Telegram update offset: {e}")
+
     def run_polling_loop(self):
         self.running = True
         try:
             self.register_commands()
         except (requests.RequestException, ValueError, RuntimeError):
             logger.exception("Failed to register Telegram bot commands.")
+        self._skip_backlog()
         logger.info("Telegram Bot polling started.")
         while self.running:
             try:
