@@ -33,6 +33,7 @@ class FinMindAdapter(DataProvider):
             self.logger.setLevel(logging.INFO)
 
         self.token = token or self._discover_token()
+        self._token_dead = False
 
     def _discover_token(self) -> Optional[str]:
         for var in ("FINMIND_TOKEN", "FINMIND_API_TOKEN"):
@@ -116,9 +117,20 @@ class FinMindAdapter(DataProvider):
         if self.token:
             params["token"] = self.token
 
+        if self._token_dead:
+            return []
+
         attempt = 0
         try:
             response = requests.get(self.BASE_URL, params=params, timeout=20)
+            if response.status_code in (401, 402, 403):
+                # Expired quota: every later call would fail the same way.
+                self._token_dead = True
+                self.logger.error(
+                    "FinMind token rejected (HTTP %s) for %s:%s - skipping FinMind until the token is renewed",
+                    response.status_code, dataset, data_id,
+                )
+                return []
             if response.status_code == 429:
                 self.adaptive_backoff.trip()
                 self.logger.warning("FinMind API rate limit hit for %s:%s", dataset, data_id)
