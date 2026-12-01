@@ -1,9 +1,12 @@
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta
 from types import ModuleType
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import requests
 from src.core.orchestrator import Orchestrator
@@ -875,6 +878,34 @@ class AdaptiveBackoffWiringTests(unittest.TestCase):
 
         self.assertFalse(result)
         self.assertTrue(adapter.adaptive_backoff.is_on_cooldown())
+
+
+class FinMindExpiredTokenTests(unittest.TestCase):
+    def test_402_short_circuits_all_later_calls(self):
+        adapter = FinMindAdapter(token="expired-token")
+        denied = Mock(status_code=402)
+
+        with patch("src.providers.finmind_adapter.requests.get", return_value=denied) as mock_get:
+            self.assertEqual(adapter.fetch_price_history("5478", days=30), [])
+            self.assertEqual(adapter.fetch_price_history("2330", days=30), [])
+
+        self.assertEqual(mock_get.call_count, 1)
+
+
+class SingleInstanceLockTests(unittest.TestCase):
+    def test_second_process_cannot_take_the_lock(self):
+        import gvw_bot.main as bot_main
+
+        with tempfile.TemporaryDirectory() as tmp_dir, patch.object(bot_main, "LOGS_DIR", tmp_dir):
+            self.assertTrue(bot_main.acquire_instance_lock())
+            other = subprocess.run(
+                [sys.executable, "-c",
+                 "import fcntl, sys; "
+                 "fh = open(sys.argv[1], 'w'); "
+                 "sys.exit(0 if fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB) is None else 1)",
+                os.path.join(tmp_dir, "bot.lock")],
+            )
+            self.assertEqual(other.returncode, 1)
 
 
 if __name__ == "__main__":
