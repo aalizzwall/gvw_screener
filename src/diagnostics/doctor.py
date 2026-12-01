@@ -157,6 +157,14 @@ class GVWDoctor:
         except Exception:
             return "n/a"
 
+    def get_bot_process_count(self) -> int:
+        """More than one main.py means two pollers on one token: every reply is sent twice."""
+        try:
+            res = subprocess.run(["pgrep", "-f", "gvw_bot/main.py"], capture_output=True, text=True, timeout=5)
+            return len(res.stdout.split())
+        except Exception:
+            return 0
+
     # ---------------------------------------------------------
     # 4. External Connectivity Diagnostics
     # ---------------------------------------------------------
@@ -212,6 +220,7 @@ class GVWDoctor:
             "cpu_temp": self.get_cpu_temperature(),
             "heartbeat": self.get_heartbeat_status(),
             "systemd": self.get_systemd_status(),
+            "bot_processes": self.get_bot_process_count(),
             "connectivity": self.check_external_connectivity(),
         }
 
@@ -267,6 +276,8 @@ class GVWDoctor:
             "🤖 <b>守護行程與排程：</b>",
             f"• 系統服務：<code>{sysd}</code> {sysd_tag}",
             hb_line,
+            f"• Bot 进程数：<code>{d.get('bot_processes', 0)}</code>"
+            + (" ⚠️ 重複进程，回覆會重複 - 請 kill 掉舊 PID" if d.get("bot_processes", 0) > 1 else " ✅"),
             "",
             "🌐 <b>外部網路與 API：</b>",
             f"• Telegram API：<code>{tg_str}</code>",

@@ -5,6 +5,7 @@ Runs as a background daemon managing periodic collection, ranking, reporting,
 intraday monitoring, and Telegram bot interactions.
 """
 import os
+import fcntl
 import logging
 import re
 import signal
@@ -68,6 +69,24 @@ def configure_logging():
 configure_logging()
 logger = logging.getLogger("gvw.bot.main")
 
+_instance_lock = None
+
+
+def acquire_instance_lock() -> bool:
+    """Refuse to start a second bot: two pollers on one token reply to every message twice."""
+    global _instance_lock
+    os.makedirs(LOGS_DIR, exist_ok=True)
+    _instance_lock = open(os.path.join(LOGS_DIR, "bot.lock"), "w")
+    try:
+        fcntl.flock(_instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        logger.error("Another gvw_bot process already holds the lock - refusing to start a second instance.")
+        return False
+    _instance_lock.write(str(os.getpid()))
+    _instance_lock.flush()
+    return True
+
+
 def get_git_commit_hash() -> str:
     try:
         res = subprocess.check_output(
@@ -82,6 +101,9 @@ def get_git_commit_hash() -> str:
 
 
 def main():
+    if not acquire_instance_lock():
+        sys.exit(1)
+
     logger.info("==========================================")
     logger.info("   GVW Bot & Autonomous Service Starting   ")
     logger.info("==========================================")
