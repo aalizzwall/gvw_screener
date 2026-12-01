@@ -113,6 +113,41 @@ class TestBotAndScheduler(unittest.TestCase):
             user={"id": 456},
         )
 
+    def test_restarted_bot_skips_telegram_update_backlog(self):
+        # Issue #125: after a restart last_update_id is 0, Telegram still returns
+        # buffered updates, and the fresh process answers the same message twice.
+        buffered = [{
+            "update_id": 7,
+            "message": {
+                "text": "為什麼 2330 沒有數據",
+                "chat": {"id": 123, "type": "private"},
+                "from": {"id": 999},
+            },
+        }]
+
+        def fake_get(url, params=None, timeout=None, **kw):
+            offset = (params or {}).get("offset", 1)
+            return Mock(status_code=200, json=lambda: {"result": [
+                u for u in buffered if u["update_id"] >= offset
+            ]})
+
+        bot = TelegramBotHandler(token="test-token", owner_user_id="999")
+        bot.send_message = Mock()
+        bot._handle_maintenance_query = Mock()
+        with patch("gvw_bot.bot_handler.requests.get", side_effect=fake_get):
+            bot.poll_once()
+        prompts = [c.args[1] for c in bot.send_message.call_args_list if "正在分析" in c.args[1]]
+        self.assertEqual(len(prompts), 1)
+        self.assertEqual(bot.last_update_id, 7)
+
+        restarted = TelegramBotHandler(token="test-token", owner_user_id="999")
+        restarted.send_message = Mock()
+        restarted._handle_maintenance_query = Mock()
+        with patch("gvw_bot.bot_handler.requests.get", side_effect=fake_get):
+            restarted._skip_backlog()
+            restarted.poll_once()
+        self.assertEqual(restarted.send_message.call_count, 0)
+
     def test_ai_analysis_keyboard_prompts_for_ticker_then_analyzes_it(self):
         self.ai_store.request(123, 123)
         self.ai_store.decide(123, approved=True)
