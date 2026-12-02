@@ -34,9 +34,11 @@ gvw*_cron.py
 
 # Logs
 *.log
+*.log.*
 logs/*.log
 logs/*.log.*
 !logs/.gitkeep
+gvw_bot/logs/
 run_log.txt
 
 # Generated Charts & Visual Outputs
