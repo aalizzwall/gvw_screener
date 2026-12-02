@@ -350,8 +350,9 @@ class MaintenanceAgent:
         session_id: Optional[str] = None,
         system_prompt: Optional[str] = None,
         image_paths: Optional[List[str]] = None,
+        file_paths: Optional[List[str]] = None,
     ) -> str:
-        """Builds a single-turn prompt for `agy -p`, including system instructions, prior turns, and image paths."""
+        """Builds a single-turn prompt for `agy -p`, including system instructions, prior turns, and attached files."""
         sections: List[str] = []
         if system_prompt:
             sections.append(f"【系統指令】\n{system_prompt.strip()}")
@@ -371,13 +372,18 @@ class MaintenanceAgent:
                 if history_lines:
                     sections.append("【近期對話紀錄】\n" + "\n".join(history_lines))
 
-        valid_images = [os.path.abspath(p) for p in (image_paths or []) if p]
-        if valid_images:
-            img_lines = "\n".join(f"- {path}" for path in valid_images)
+        attached: List[str] = []
+        for p in list(image_paths or []) + list(file_paths or []):
+            if p:
+                abs_p = os.path.abspath(p)
+                if abs_p not in attached:
+                    attached.append(abs_p)
+        if attached:
+            file_lines = "\n".join(f"- {path}" for path in attached)
             sections.append(
-                "【附加圖片檔案】\n"
-                "請務必先使用 read_file 工具讀取以下本機圖片檔案再進行回答：\n"
-                f"{img_lines}"
+                "【附加檔案】\n"
+                "使用者透過 Telegram 上傳了以下本機檔案，請務必先檢視內容（圖片/文字/PDF 可用 read_file，Excel/CSV 等結構化檔案可用 Python 或 bash 讀取）再進行回答：\n"
+                f"{file_lines}"
             )
 
         sections.append(f"【目前問題】\n{str(prompt).strip()}")
@@ -408,6 +414,7 @@ class MaintenanceAgent:
         session_id: Optional[str] = None,
         system_prompt: Optional[str] = None,
         image_paths: Optional[List[str]] = None,
+        file_paths: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Invokes Antigravity CLI (`agy -p`) on the host for natural-language queries and diagnostics.
@@ -428,6 +435,7 @@ class MaintenanceAgent:
             session_id=session_id,
             system_prompt=system_prompt,
             image_paths=image_paths,
+            file_paths=file_paths,
         )
         base_cmd = [
             agy_bin,
@@ -438,12 +446,12 @@ class MaintenanceAgent:
             f"{safe_timeout}s",
         ]
         seen_dirs: Set[str] = set()
-        for img_path in image_paths or []:
-            if img_path:
-                img_dir = os.path.dirname(os.path.abspath(img_path))
-                if img_dir and img_dir not in seen_dirs:
-                    seen_dirs.add(img_dir)
-                    base_cmd.extend(["--add-dir", img_dir])
+        for attached_path in list(image_paths or []) + list(file_paths or []):
+            if attached_path:
+                attached_dir = os.path.dirname(os.path.abspath(attached_path))
+                if attached_dir and attached_dir not in seen_dirs:
+                    seen_dirs.add(attached_dir)
+                    base_cmd.extend(["--add-dir", attached_dir])
 
         candidates = self._get_agy_model_candidates()
         attempted_models: List[str] = []
@@ -748,6 +756,7 @@ class MaintenanceAgent:
         user_question: str,
         session_id: Optional[str] = None,
         image_paths: Optional[List[str]] = None,
+        file_paths: Optional[List[str]] = None,
     ) -> str:
         """
         Processes user question through Antigravity CLI (`agy`, if available),
@@ -771,7 +780,7 @@ class MaintenanceAgent:
                 f"專案目錄在目前工作目錄 ({PROJECT_ROOT})；systemd 使用者服務為 `gvw_bot`。\n"
                 "你的任務是自主找出並排查資料缺失、排程異常、服務故障、硬體資源或外部 API 限流問題，並回答使用者關於系統與台股資料的提問。\n"
                 "你可以使用 bash 或 read 工具直接查證主機現況（如 ps, free, df, uptime, systemctl --user status gvw_bot, logs, sqlite3 等），"
-                "若訊息附帶圖片檔案，請務必使用 read_file 讀取圖片內容後再進行分析，"
+                "若訊息附帶圖片或檔案，請務必先讀取該檔案內容後再進行分析，"
                 "並直接以繁體中文提供清晰、專業、精簡的分析報告（包含：結論與現況、已查證項目、後續建議）。\n"
                 "嚴格禁止執行刪除檔案、格式化或重新開機等破壞性操作，不可讀取或洩漏任何敏感金鑰或憑證。"
             )
@@ -781,6 +790,7 @@ class MaintenanceAgent:
                 session_id=session_id,
                 system_prompt=agy_system_prompt,
                 image_paths=image_paths,
+                file_paths=file_paths,
             )
             if agy_res.get("success") and agy_res.get("output"):
                 answer = agy_res["output"].strip()

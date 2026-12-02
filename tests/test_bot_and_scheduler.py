@@ -1182,5 +1182,57 @@ class TestBotAndScheduler(unittest.TestCase):
         bot.maintenance_agent.ask.assert_not_called()
         self.assertIn("僅開放給已授權使用者", bot.send_message.call_args.args[1])
 
+    def test_poll_once_handles_authorized_document_file_and_cleans_up(self):
+        bot = TelegramBotHandler(
+            token="test-token",
+            owner_user_id="10",
+            natural_language_user_ids="6726746995",
+        )
+        bot.send_message = Mock()
+        captured_paths = []
+
+        def fake_ask(question, session_id=None, file_paths=None):
+            captured_paths.extend(file_paths or [])
+            for p in file_paths or []:
+                self.assertTrue(os.path.exists(p))
+                self.assertTrue(p.endswith("盈再表範本.xlsx"))
+            return "檔案解析完成"
+
+        bot.maintenance_agent.ask = Mock(side_effect=fake_ask)
+
+        def fake_get(url, params=None, timeout=None, **kw):
+            if url.endswith("/getUpdates"):
+                return Mock(status_code=200, json=lambda: {
+                    "result": [{
+                        "update_id": 103,
+                        "message": {
+                            "document": {
+                                "file_id": "doc-xlsx-1",
+                                "file_name": "盈再表範本.xlsx",
+                                "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            },
+                            "chat": {"id": 6726746995, "type": "private"},
+                            "from": {"id": 6726746995},
+                        },
+                    }]
+                })
+            if url.endswith("/getFile"):
+                return Mock(status_code=200, json=lambda: {
+                    "result": {"file_path": "documents/file_2.xlsx"}
+                })
+            if "/file/bottest-token/documents/file_2.xlsx" in url:
+                return Mock(status_code=200, content=b"PK\x03\x04fake-xlsx")
+            raise AssertionError(f"Unexpected GET url: {url}")
+
+        with patch("gvw_bot.bot_handler.requests.get", side_effect=fake_get):
+            bot.poll_once()
+            time.sleep(0.15)
+
+        bot.maintenance_agent.ask.assert_called_once()
+        self.assertIn("盈再表範本.xlsx", bot.maintenance_agent.ask.call_args.args[0])
+        self.assertEqual(len(captured_paths), 1)
+        self.assertFalse(os.path.exists(captured_paths[0]))
+        self.assertFalse(os.path.exists(os.path.dirname(captured_paths[0])))
+
 if __name__ == "__main__":
     unittest.main()
