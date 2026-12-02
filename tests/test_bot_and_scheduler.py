@@ -1105,5 +1105,82 @@ class TestBotAndScheduler(unittest.TestCase):
             self.assertIn("第三筆回覆", pending[0]["bot_replies"][2])
             self.assertIn("第三筆回覆", pending[0]["bot_reply"])
 
+    def test_poll_once_handles_authorized_photo_and_cleans_up(self):
+        bot = TelegramBotHandler(
+            token="test-token",
+            owner_user_id="10",
+            natural_language_user_ids="6726746995",
+        )
+        bot.send_message = Mock()
+        captured_paths = []
+
+        def fake_ask(question, session_id=None, image_paths=None):
+            captured_paths.extend(image_paths or [])
+            for p in image_paths or []:
+                self.assertTrue(os.path.exists(p))
+            return "圖片分析完成"
+
+        bot.maintenance_agent.ask = Mock(side_effect=fake_ask)
+
+        def fake_get(url, params=None, timeout=None, **kw):
+            if url.endswith("/getUpdates"):
+                return Mock(status_code=200, json=lambda: {
+                    "result": [{
+                        "update_id": 101,
+                        "message": {
+                            "photo": [{"file_id": "small"}, {"file_id": "large-id"}],
+                            "caption": "請幫我看這張圖",
+                            "chat": {"id": 6726746995, "type": "private"},
+                            "from": {"id": 6726746995},
+                        },
+                    }]
+                })
+            if url.endswith("/getFile"):
+                return Mock(status_code=200, json=lambda: {
+                    "result": {"file_path": "photos/file_1.jpg"}
+                })
+            if "/file/bottest-token/photos/file_1.jpg" in url:
+                return Mock(status_code=200, content=b"\xff\xd8\xff\xe0test-jpg")
+            raise AssertionError(f"Unexpected GET url: {url}")
+
+        with patch("gvw_bot.bot_handler.requests.get", side_effect=fake_get):
+            bot.poll_once()
+            time.sleep(0.15)
+
+        bot.maintenance_agent.ask.assert_called_once()
+        self.assertEqual(bot.maintenance_agent.ask.call_args.args[0], "請幫我看這張圖")
+        self.assertEqual(len(captured_paths), 1)
+        self.assertFalse(os.path.exists(captured_paths[0]))
+        self.assertFalse(os.path.exists(os.path.dirname(captured_paths[0])))
+
+    def test_poll_once_rejects_unauthorized_private_photo(self):
+        bot = TelegramBotHandler(token="test-token", owner_user_id="10")
+        bot.send_message = Mock()
+        bot.maintenance_agent.ask = Mock()
+
+        def fake_get(url, params=None, timeout=None, **kw):
+            if url.endswith("/getUpdates"):
+                return Mock(status_code=200, json=lambda: {
+                    "result": [{
+                        "update_id": 102,
+                        "message": {
+                            "document": {
+                                "file_id": "img-doc-1",
+                                "file_name": "shot.png",
+                                "mime_type": "image/png",
+                            },
+                            "chat": {"id": 555, "type": "private"},
+                            "from": {"id": 555},
+                        },
+                    }]
+                })
+            raise AssertionError(f"Should not download unauthorized image: {url}")
+
+        with patch("gvw_bot.bot_handler.requests.get", side_effect=fake_get):
+            bot.poll_once()
+
+        bot.maintenance_agent.ask.assert_not_called()
+        self.assertIn("僅開放給已授權使用者", bot.send_message.call_args.args[1])
+
 if __name__ == "__main__":
     unittest.main()
