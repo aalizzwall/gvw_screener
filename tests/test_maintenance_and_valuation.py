@@ -269,6 +269,24 @@ class TestMaintenanceAgent(unittest.TestCase):
             self.assertIn(os.path.abspath(self.temp_dir.name), called_cmd)
             self.assertIn(os.path.abspath(img_path), called_cmd[-1])
 
+    def test_tool_agy_agent_defaults_to_hydrogen_and_falls_back_on_quota(self):
+        with patch.object(self.agent, "_find_agy_bin", return_value="/home/pi/.local/bin/agy"), \
+             patch("os.path.exists", return_value=True), \
+             patch("subprocess.run") as mock_run:
+            mock_run.side_effect = [
+                MagicMock(returncode=1, stdout="", stderr="quota exhausted"),
+                MagicMock(returncode=0, stdout="fallback carbon ok", stderr=""),
+            ]
+            res = self.agent.tool_agy_agent("檢查狀態")
+            self.assertTrue(res["success"])
+            self.assertEqual(res["model_used"], "gemini-4-carbon-medium")
+            self.assertEqual(
+                res["attempted_models"],
+                ["gemini-4-hydrogen-medium", "gemini-4-carbon-medium"],
+            )
+            first_cmd = mock_run.call_args_list[0][0][0]
+            self.assertIn("gemini-4-hydrogen-medium", first_cmd)
+
     def test_tool_agy_agent_with_session_and_prompt(self):
         session = self.agent.get_or_create_session("chat123")
         session.add_user_message("問題：先前問題")

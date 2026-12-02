@@ -383,6 +383,24 @@ class MaintenanceAgent:
         sections.append(f"【目前問題】\n{str(prompt).strip()}")
         return "\n\n".join(sections)
 
+    def _get_agy_model_candidates(self) -> List[Optional[str]]:
+        """Returns ordered agy model candidates: Hydrogen first, then fallback models on quota/error."""
+        env_model = os.environ.get("AGY_MODEL", "").strip()
+        raw_candidates: List[Optional[str]] = []
+        if env_model:
+            raw_candidates.append(env_model)
+        raw_candidates.extend([
+            "gemini-4-hydrogen-medium",
+            "gemini-4-carbon-medium",
+            "gemini-4-neon-medium",
+            None,
+        ])
+        deduped: List[Optional[str]] = []
+        for candidate in raw_candidates:
+            if candidate not in deduped:
+                deduped.append(candidate)
+        return deduped
+
     def tool_agy_agent(
         self,
         prompt: str,
@@ -393,6 +411,7 @@ class MaintenanceAgent:
     ) -> Dict[str, Any]:
         """
         Invokes Antigravity CLI (`agy -p`) on the host for natural-language queries and diagnostics.
+        Defaults to `gemini-4-hydrogen-medium` and falls back to other models if quota is exhausted.
         """
         agy_bin = self._find_agy_bin()
         if not (agy_bin and os.path.exists(agy_bin)):
@@ -410,8 +429,7 @@ class MaintenanceAgent:
             system_prompt=system_prompt,
             image_paths=image_paths,
         )
-        agy_model = os.environ.get("AGY_MODEL", "").strip()
-        cmd = [
+        base_cmd = [
             agy_bin,
             "--output-format",
             "text",
@@ -425,47 +443,58 @@ class MaintenanceAgent:
                 img_dir = os.path.dirname(os.path.abspath(img_path))
                 if img_dir and img_dir not in seen_dirs:
                     seen_dirs.add(img_dir)
-                    cmd.extend(["--add-dir", img_dir])
-        if agy_model:
-            cmd.extend(["--model", agy_model])
-        cmd.append(f"-p={full_prompt}")
+                    base_cmd.extend(["--add-dir", img_dir])
 
-        logger.info("Attempting agy CLI execution...")
-        try:
-            res = subprocess.run(
-                cmd,
-                cwd=PROJECT_ROOT,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=safe_timeout + 10,
-            )
-            out = self._clean_cli_output(res.stdout)
-            err = res.stderr.strip()
+        candidates = self._get_agy_model_candidates()
+        attempted_models: List[str] = []
+        last_error = ""
 
-            if res.returncode == 0 and out:
-                return {
-                    "success": True,
-                    "model_used": agy_model or "agy/default",
-                    "exit_code": 0,
-                    "output": _truncate(redact_secrets(out)),
-                }
+        for model_id in candidates:
+            label = model_id or "agy/default"
+            attempted_models.append(label)
+            cmd = list(base_cmd)
+            if model_id:
+                cmd.extend(["--model", model_id])
+            cmd.append(f"-p={full_prompt}")
 
-            error_detail = err or out
-            error_msg = f"agy failed (code {res.returncode}): {error_detail[:200]}"
-            logger.warning(error_msg)
-            return {
-                "success": False,
-                "error": error_msg,
-            }
-        except subprocess.TimeoutExpired:
-            error_msg = f"agy timed out after {safe_timeout}s"
-            logger.warning(error_msg)
-            return {"success": False, "error": error_msg}
-        except Exception as e:
-            error_msg = f"agy unexpected exception: {e}"
-            logger.warning(error_msg)
-            return {"success": False, "error": error_msg}
+            logger.info(f"Attempting agy CLI execution with model: {label}...")
+            try:
+                res = subprocess.run(
+                    cmd,
+                    cwd=PROJECT_ROOT,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=safe_timeout + 10,
+                )
+                out = self._clean_cli_output(res.stdout)
+                err = res.stderr.strip()
+
+                if res.returncode == 0 and out:
+                    return {
+                        "success": True,
+                        "model_used": label,
+                        "exit_code": 0,
+                        "output": _truncate(redact_secrets(out)),
+                        "attempted_models": attempted_models,
+                    }
+
+                error_detail = err or out
+                last_error = f"Model {label} failed (code {res.returncode}): {error_detail[:200]}"
+                logger.warning(f"{last_error}, falling back to next agy model...")
+            except subprocess.TimeoutExpired:
+                last_error = f"Model {label} timed out after {safe_timeout}s"
+                logger.warning(last_error)
+                break
+            except Exception as e:
+                last_error = f"Model {label} unexpected exception: {e}"
+                logger.warning(last_error)
+
+        return {
+            "success": False,
+            "error": f"所有 agy 模型均調用失敗：{last_error}",
+            "attempted_models": attempted_models,
+        }
 
     def tool_inspect_system_load(self) -> Dict[str, Any]:
         """Inspects host CPU load average and processes in R (running) or D (disk I/O wait) state."""
