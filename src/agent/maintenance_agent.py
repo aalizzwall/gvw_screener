@@ -349,8 +349,9 @@ class MaintenanceAgent:
         prompt: str,
         session_id: Optional[str] = None,
         system_prompt: Optional[str] = None,
+        image_paths: Optional[List[str]] = None,
     ) -> str:
-        """Builds a single-turn prompt for `agy -p`, including system instructions and prior turns."""
+        """Builds a single-turn prompt for `agy -p`, including system instructions, prior turns, and image paths."""
         sections: List[str] = []
         if system_prompt:
             sections.append(f"【系統指令】\n{system_prompt.strip()}")
@@ -370,6 +371,15 @@ class MaintenanceAgent:
                 if history_lines:
                     sections.append("【近期對話紀錄】\n" + "\n".join(history_lines))
 
+        valid_images = [os.path.abspath(p) for p in (image_paths or []) if p]
+        if valid_images:
+            img_lines = "\n".join(f"- {path}" for path in valid_images)
+            sections.append(
+                "【附加圖片檔案】\n"
+                "請務必先使用 read_file 工具讀取以下本機圖片檔案再進行回答：\n"
+                f"{img_lines}"
+            )
+
         sections.append(f"【目前問題】\n{str(prompt).strip()}")
         return "\n\n".join(sections)
 
@@ -379,6 +389,7 @@ class MaintenanceAgent:
         timeout: int = 120,
         session_id: Optional[str] = None,
         system_prompt: Optional[str] = None,
+        image_paths: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
         Invokes Antigravity CLI (`agy -p`) on the host for natural-language queries and diagnostics.
@@ -397,6 +408,7 @@ class MaintenanceAgent:
             prompt=prompt,
             session_id=session_id,
             system_prompt=system_prompt,
+            image_paths=image_paths,
         )
         agy_model = os.environ.get("AGY_MODEL", "").strip()
         cmd = [
@@ -407,6 +419,13 @@ class MaintenanceAgent:
             "--print-timeout",
             f"{safe_timeout}s",
         ]
+        seen_dirs: Set[str] = set()
+        for img_path in image_paths or []:
+            if img_path:
+                img_dir = os.path.dirname(os.path.abspath(img_path))
+                if img_dir and img_dir not in seen_dirs:
+                    seen_dirs.add(img_dir)
+                    cmd.extend(["--add-dir", img_dir])
         if agy_model:
             cmd.extend(["--model", agy_model])
         cmd.append(f"-p={full_prompt}")
@@ -695,7 +714,12 @@ class MaintenanceAgent:
 
         return None
 
-    def ask(self, user_question: str, session_id: Optional[str] = None) -> str:
+    def ask(
+        self,
+        user_question: str,
+        session_id: Optional[str] = None,
+        image_paths: Optional[List[str]] = None,
+    ) -> str:
         """
         Processes user question through Antigravity CLI (`agy`, if available),
         or falls back to the built-in ReAct loop.
@@ -718,6 +742,7 @@ class MaintenanceAgent:
                 f"專案目錄在目前工作目錄 ({PROJECT_ROOT})；systemd 使用者服務為 `gvw_bot`。\n"
                 "你的任務是自主找出並排查資料缺失、排程異常、服務故障、硬體資源或外部 API 限流問題，並回答使用者關於系統與台股資料的提問。\n"
                 "你可以使用 bash 或 read 工具直接查證主機現況（如 ps, free, df, uptime, systemctl --user status gvw_bot, logs, sqlite3 等），"
+                "若訊息附帶圖片檔案，請務必使用 read_file 讀取圖片內容後再進行分析，"
                 "並直接以繁體中文提供清晰、專業、精簡的分析報告（包含：結論與現況、已查證項目、後續建議）。\n"
                 "嚴格禁止執行刪除檔案、格式化或重新開機等破壞性操作，不可讀取或洩漏任何敏感金鑰或憑證。"
             )
@@ -726,6 +751,7 @@ class MaintenanceAgent:
                 timeout=120,
                 session_id=session_id,
                 system_prompt=agy_system_prompt,
+                image_paths=image_paths,
             )
             if agy_res.get("success") and agy_res.get("output"):
                 answer = agy_res["output"].strip()

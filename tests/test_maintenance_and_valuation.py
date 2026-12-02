@@ -254,6 +254,21 @@ class TestMaintenanceAgent(unittest.TestCase):
             self.assertTrue(any(arg.startswith("-p=") for arg in called_cmd))
             self.assertIn("--dangerously-skip-permissions", called_cmd)
 
+    def test_tool_agy_agent_with_images_adds_dir_and_prompt_section(self):
+        img_path = os.path.join(self.temp_dir.name, "chart.png")
+        with open(img_path, "wb") as f:
+            f.write(b"fake-png")
+        with patch.object(self.agent, "_find_agy_bin", return_value="/home/pi/.local/bin/agy"), \
+             patch("os.path.exists", return_value=True), \
+             patch("subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=0, stdout="已看懂圖片", stderr="")
+            res = self.agent.tool_agy_agent("這張圖代表什麼", image_paths=[img_path])
+            self.assertTrue(res["success"])
+            called_cmd = mock_run.call_args[0][0]
+            self.assertIn("--add-dir", called_cmd)
+            self.assertIn(os.path.abspath(self.temp_dir.name), called_cmd)
+            self.assertIn(os.path.abspath(img_path), called_cmd[-1])
+
     def test_tool_agy_agent_with_session_and_prompt(self):
         session = self.agent.get_or_create_session("chat123")
         session.add_user_message("問題：先前問題")
