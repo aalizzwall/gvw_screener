@@ -1202,56 +1202,73 @@ class TelegramBotHandler:
         chat_id: Union[int, str],
         question: str,
         image_paths: Optional[List[str]] = None,
+        file_paths: Optional[List[str]] = None,
     ):
+        attached_paths = list(image_paths or []) + list(file_paths or [])
         try:
+            kwargs: Dict[str, Any] = {"session_id": str(chat_id)}
             if image_paths:
-                answer = self.maintenance_agent.ask(
-                    question,
-                    session_id=str(chat_id),
-                    image_paths=image_paths,
-                )
-            else:
-                answer = self.maintenance_agent.ask(question, session_id=str(chat_id))
+                kwargs["image_paths"] = image_paths
+            if file_paths:
+                kwargs["file_paths"] = file_paths
+            answer = self.maintenance_agent.ask(question, **kwargs)
             formatted_answer = format_telegram_html(answer)
             self.send_message(chat_id, f"🛠️ <b>【維護診斷報告】</b>\n\n{formatted_answer}")
         except Exception as e:
             logger.error(f"Maintenance agent query error: {e}", exc_info=True)
             self.send_message(chat_id, f"❌ 診斷過程發生異常：<code>{html.escape(str(e))}</code>")
         finally:
-            for path in image_paths or []:
+            for path in attached_paths:
                 if path:
                     parent = os.path.dirname(path)
-                    if os.path.basename(parent).startswith("gvw_tg_img_"):
+                    parent_name = os.path.basename(parent)
+                    if parent_name.startswith(("gvw_tg_img_", "gvw_tg_file_")):
                         shutil.rmtree(parent, ignore_errors=True)
                     elif os.path.exists(path):
                         try:
                             os.remove(path)
                         except OSError:
-                            # Ignore cleanup error on temporary image file
+                            # Ignore cleanup error on temporary uploaded file
                             pass
 
     @staticmethod
-    def _extract_image_file_id(message: Dict[str, Any]) -> Optional[Tuple[str, str]]:
-        """Extracts (file_id, extension) from a Telegram photo or image document message."""
+    def _extract_media_file_info(message: Dict[str, Any]) -> Optional[Tuple[str, str, str]]:
+        """Extracts (file_id, filename_or_ext, media_kind) from a Telegram photo or document message."""
         photos = message.get("photo")
         if isinstance(photos, list) and photos:
             best = photos[-1]
             if isinstance(best, dict) and best.get("file_id"):
-                return str(best["file_id"]), ".jpg"
+                return str(best["file_id"]), "image.jpg", "image"
 
         doc = message.get("document")
         if isinstance(doc, dict) and doc.get("file_id"):
             mime = str(doc.get("mime_type", "")).lower()
+            raw_name = os.path.basename(str(doc.get("file_name", "")).strip())
             if mime.startswith("image/"):
-                file_name = str(doc.get("file_name", ""))
-                _, ext = os.path.splitext(file_name)
-                if not ext:
+                if not raw_name:
                     subtype = mime.split("/", 1)[1].split(";")[0].strip()
-                    ext = f".{subtype}" if subtype else ".img"
-                return str(doc["file_id"]), ext
+                    raw_name = f"image.{subtype}" if subtype else "image.img"
+                return str(doc["file_id"]), raw_name, "image"
+            if not raw_name:
+                raw_name = "uploaded_file.bin"
+            return str(doc["file_id"]), raw_name, "file"
         return None
 
-    def _download_telegram_file(self, file_id: str, ext: str = ".jpg") -> Optional[str]:
+    @staticmethod
+    def _extract_image_file_id(message: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        """Backward-compatible helper returning (file_id, ext) for image messages."""
+        info = TelegramBotHandler._extract_media_file_info(message)
+        if info and info[2] == "image":
+            _, ext = os.path.splitext(info[1])
+            return info[0], (ext or ".jpg")
+        return None
+
+    def _download_telegram_file(
+        self,
+        file_id: str,
+        ext: str = ".jpg",
+        filename: Optional[str] = None,
+    ) -> Optional[str]:
         """Downloads a Telegram file via getFile into an isolated temporary directory."""
         if not self.token or not file_id:
             return None
@@ -1275,17 +1292,63 @@ class TelegramBotHandler:
             if file_resp.status_code != 200 or not file_resp.content:
                 return None
 
-            safe_ext = ext if ext.startswith(".") else f".{ext}"
-            tmp_dir = tempfile.mkdtemp(prefix="gvw_tg_img_")
-            local_path = os.path.join(tmp_dir, f"image{safe_ext}")
+            safe_name = os.path.basename(filename).strip() if filename else ""
+            if not safe_name:
+                safe_ext = ext if ext.startswith(".") else f".{ext}"
+                safe_name = f"image{safe_ext}"
+            tmp_dir = tempfile.mkdtemp(prefix="gvw_tg_file_")
+            local_path = os.path.join(tmp_dir, safe_name)
             with open(local_path, "wb") as f:
                 f.write(file_resp.content)
             return local_path
         except Exception as e:
-            logger.warning(f"Failed to download Telegram image {file_id}: {e}")
+            logger.warning(f"Failed to download Telegram file {file_id}: {e}")
             if tmp_dir:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
             return None
+
+    def handle_media_message(
+        self,
+        chat_id: Union[int, str],
+        caption: str,
+        file_id: str,
+        filename: str = "image.jpg",
+        media_kind: str = "image",
+        user_id: Optional[Union[int, str]] = None,
+        chat_type: str = "private",
+    ):
+        """Handles photo / document upload messages for authorized natural-language users."""
+        if not self._can_natural_language(user_id):
+            if chat_type == "private":
+                self.send_message(
+                    chat_id,
+                    "ℹ️ 圖片與檔案自然語言分析目前僅開放給已授權使用者。請輸入 4 至 6 位數台股代碼或 /help 查看可用功能。",
+                    user_id=user_id,
+                )
+            return
+
+        _, ext = os.path.splitext(filename)
+        local_path = self._download_telegram_file(file_id, ext=ext or ".bin", filename=filename)
+        if not local_path:
+            self.send_message(chat_id, "❌ 檔案下載失敗，請稍後再試。", user_id=user_id)
+            return
+
+        if media_kind == "image":
+            question = caption.strip() or "請協助檢視並分析這張圖片的內容。"
+            status_msg = "🕵️‍♂️ 正在檢視圖片並分析您的問題，請稍候..."
+            query_args = (chat_id, question, [local_path], None)
+        else:
+            question = caption.strip() or f"請協助檢視並分析這個上傳檔案（{filename}）的內容。"
+            status_msg = f"🕵️‍♂️ 正在讀取檔案 <code>{html.escape(filename)}</code> 並分析，請稍候..."
+            query_args = (chat_id, question, None, [local_path])
+
+        self.send_message(chat_id, status_msg, user_id=user_id)
+        threading.Thread(
+            target=self._handle_maintenance_query,
+            args=query_args,
+            daemon=True,
+            name=f"GVWMaintenanceMediaThread-{chat_id}",
+        ).start()
 
     def handle_image_message(
         self,
@@ -1296,29 +1359,17 @@ class TelegramBotHandler:
         user_id: Optional[Union[int, str]] = None,
         chat_type: str = "private",
     ):
-        """Handles photo / image-document messages for authorized natural-language users."""
-        if not self._can_natural_language(user_id):
-            if chat_type == "private":
-                self.send_message(
-                    chat_id,
-                    "ℹ️ 圖片自然語言分析目前僅開放給已授權使用者。請輸入 4 至 6 位數台股代碼或 /help 查看可用功能。",
-                    user_id=user_id,
-                )
-            return
-
-        local_path = self._download_telegram_file(file_id, ext=ext)
-        if not local_path:
-            self.send_message(chat_id, "❌ 圖片下載失敗，請稍後再試。", user_id=user_id)
-            return
-
-        question = caption.strip() or "請協助檢視並分析這張圖片的內容。"
-        self.send_message(chat_id, "🕵️‍♂️ 正在檢視圖片並分析您的問題，請稍候...", user_id=user_id)
-        threading.Thread(
-            target=self._handle_maintenance_query,
-            args=(chat_id, question, [local_path]),
-            daemon=True,
-            name=f"GVWMaintenanceImageThread-{chat_id}",
-        ).start()
+        """Backward-compatible wrapper for image messages."""
+        safe_ext = ext if ext.startswith(".") else f".{ext}"
+        self.handle_media_message(
+            chat_id=chat_id,
+            caption=caption,
+            file_id=file_id,
+            filename=f"image{safe_ext}",
+            media_kind="image",
+            user_id=user_id,
+            chat_type=chat_type,
+        )
 
     @staticmethod
     def _parse_user_id_set(raw_ids: Optional[Union[str, Iterable[Union[int, str]]]]) -> Set[str]:
@@ -1751,13 +1802,14 @@ class TelegramBotHandler:
 
                     chat_type = chat.get("type", "private")
                     is_private = chat_type == "private"
-                    image_info = self._extract_image_file_id(message)
-                    if image_info and chat_id and (is_private or self._can_natural_language(user_id)):
-                        self.handle_image_message(
+                    media_info = self._extract_media_file_info(message)
+                    if media_info and chat_id and (is_private or self._can_natural_language(user_id)):
+                        self.handle_media_message(
                             chat_id,
                             caption,
-                            image_info[0],
-                            ext=image_info[1],
+                            media_info[0],
+                            filename=media_info[1],
+                            media_kind=media_info[2],
                             user_id=user_id,
                             chat_type=chat_type,
                         )
