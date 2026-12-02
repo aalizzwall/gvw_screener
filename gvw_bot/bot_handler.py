@@ -8,7 +8,7 @@ import html
 from datetime import datetime
 import subprocess
 import threading
-from typing import Optional, Dict, Any, List, Union, Tuple
+from typing import Optional, Dict, Any, List, Union, Tuple, Iterable, Set
 import requests
 
 # Ensure parent directory is in sys.path
@@ -21,6 +21,7 @@ from src.config import (
     TELEGRAM_BOT_TOKEN,
     TELEGRAM_HOME_CHANNEL,
     TELEGRAM_OWNER_USER_ID,
+    TELEGRAM_NATURAL_LANGUAGE_USER_IDS,
 )
 from src.analysis.ai_analyst import analyze_stock, check_providers, _provider_key
 from src.state.ai_access import AIAnalysisAccessStore
@@ -175,6 +176,7 @@ class TelegramBotHandler:
         scheduler=None,
         heartbeat_mgr=None,
         owner_user_id: Optional[str] = None,
+        natural_language_user_ids: Optional[Union[str, Iterable[Union[int, str]]]] = None,
         ai_access_store: Optional[AIAnalysisAccessStore] = None,
         ai_provider_store: Optional[AIProviderPreferenceStore] = None,
         alert_store: Optional[AlertSubscriptionStore] = None,
@@ -189,6 +191,12 @@ class TelegramBotHandler:
         self.hb = heartbeat_mgr
         configured_owner = TELEGRAM_OWNER_USER_ID if owner_user_id is None else owner_user_id
         self.owner_user_id = str(configured_owner).strip()
+        configured_nl_users = (
+            TELEGRAM_NATURAL_LANGUAGE_USER_IDS
+            if natural_language_user_ids is None
+            else natural_language_user_ids
+        )
+        self.natural_language_user_ids = self._parse_user_id_set(configured_nl_users)
         self.ai_access_store = ai_access_store or AIAnalysisAccessStore()
         self.ai_provider_store = ai_provider_store or AIProviderPreferenceStore()
         self.alert_store = alert_store or AlertSubscriptionStore()
@@ -332,7 +340,7 @@ class TelegramBotHandler:
             "/status", "/jobs", "/monitor",
             "/collect", "/rank", "/ai_requests",
             "/ai", "/ai_status", "/ai_models", "/ai_set", "/ai_add", "/ai_remove", "/ai_check",
-            "/ai_local", "/update", "/doctor", "/fix", "/ask", "/audit", "/check_github",
+            "/ai_local", "/update", "/doctor", "/fix", "/audit", "/check_github",
         }
         if cmd in owner_only_commands and not self._is_owner(user_id):
             self.send_message(chat_id, "⛔ 此功能僅限系統負責人使用。", user_id=user_id)
@@ -359,6 +367,11 @@ class TelegramBotHandler:
                     "• <code>/status</code>：服務運行狀態、排程任務管理與健康診斷面板\n"
                     "• <code>/ai</code>：AI 智慧控制中心（視覺化調整模型順序、健康檢測、地端設定）\n"
                     "• <code>/update</code>：一鍵從 GitHub 拉取最新代碼並重啟服務\n"
+                )
+            elif self._can_natural_language(user_id):
+                msg += (
+                    "\n💬 <b>自然語言互動（已授權）：</b>\n"
+                    "• 可直接輸入問題，或使用 <code>/ask 問題</code> 向維護 AI 查詢系統資料與狀態\n"
                 )
             self.send_message(chat_id, msg, user_id=user_id)
 
@@ -701,6 +714,9 @@ class TelegramBotHandler:
             ).start()
 
         elif cmd == "/ask":
+            if not self._can_natural_language(user_id):
+                self.send_message(chat_id, "⛔ 此功能僅限系統負責人使用。", user_id=user_id)
+                return
             question = text.split(maxsplit=1)[1].strip() if len(text.split()) > 1 else ""
             if not question:
                 self.send_message(chat_id, "用法：<code>/ask 為什麼 2330 的 PB 是空白？</code>")
@@ -727,8 +743,8 @@ class TelegramBotHandler:
 
         else:
             question = text.strip()
-            if question and self._is_owner(user_id):
-                # Owner window: plain text IS natural language (Hermes-style),
+            if question and self._can_natural_language(user_id):
+                # Authorized natural-language window: plain text IS natural language (Hermes-style),
                 # no /ask prefix needed.
                 self.send_message(chat_id, "🕵️‍♂️ 正在分析您的問題並調用診斷工具檢視系統狀態...")
                 threading.Thread(
@@ -1188,8 +1204,23 @@ class TelegramBotHandler:
             logger.error(f"Maintenance agent query error: {e}", exc_info=True)
             self.send_message(chat_id, f"❌ 診斷過程發生異常：<code>{html.escape(str(e))}</code>")
 
+    @staticmethod
+    def _parse_user_id_set(raw_ids: Optional[Union[str, Iterable[Union[int, str]]]]) -> Set[str]:
+        if raw_ids is None:
+            return set()
+        if isinstance(raw_ids, str):
+            items = raw_ids.split(",")
+        else:
+            items = raw_ids
+        return {str(item).strip() for item in items if item is not None and str(item).strip()}
+
     def _is_owner(self, user_id: Optional[Union[int, str]]) -> bool:
         return bool(self.owner_user_id and str(user_id) == self.owner_user_id)
+
+    def _can_natural_language(self, user_id: Optional[Union[int, str]]) -> bool:
+        return self._is_owner(user_id) or (
+            user_id is not None and str(user_id).strip() in self.natural_language_user_ids
+        )
 
     def _can_analyze(self, user_id: Optional[Union[int, str]]) -> bool:
         return self._is_owner(user_id) or self.ai_access_store.is_approved(user_id)
