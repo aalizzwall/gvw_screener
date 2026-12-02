@@ -241,82 +241,67 @@ class TestMaintenanceAgent(unittest.TestCase):
             self.assertTrue(res["has_failed_units"])
             self.assertIn("unit.service failed", res["system_failed_units"])
 
-    def test_tool_pi_agent_execution(self):
-        with patch("shutil.which", return_value="/usr/bin/pi"), \
+    def test_tool_agy_agent_execution(self):
+        with patch.object(self.agent, "_find_agy_bin", return_value="/home/pi/.local/bin/agy"), \
              patch("os.path.exists", return_value=True), \
              patch("subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stdout="Pi agent analysis complete", stderr="")
-            res = self.agent.tool_pi_agent("help me analyze")
+            mock_run.return_value = MagicMock(returncode=0, stdout="agy analysis complete", stderr="")
+            res = self.agent.tool_agy_agent("help me analyze")
             self.assertTrue(res["success"])
-            self.assertIn("Pi agent analysis complete", res["output"])
+            self.assertIn("agy analysis complete", res["output"])
+            called_cmd = mock_run.call_args[0][0]
+            self.assertEqual(called_cmd[0], "/home/pi/.local/bin/agy")
+            self.assertTrue(any(arg.startswith("-p=") for arg in called_cmd))
+            self.assertIn("--dangerously-skip-permissions", called_cmd)
 
-    def test_tool_pi_agent_fallback_to_local_active(self):
-        with patch("shutil.which", return_value="/usr/bin/pi"), \
+    def test_tool_agy_agent_with_session_and_prompt(self):
+        session = self.agent.get_or_create_session("chat123")
+        session.add_user_message("問題：先前問題")
+        session.add_assistant_message("先前回覆")
+        session.add_user_message("問題：檢查狀態")
+        with patch.object(self.agent, "_find_agy_bin", return_value="/home/pi/.local/bin/agy"), \
              patch("os.path.exists", return_value=True), \
              patch("subprocess.run") as mock_run:
-            # First cloud candidate fails, second succeeds
-            mock_run.side_effect = [
-                MagicMock(returncode=1, stdout="", stderr="429 Rate limit"),
-                MagicMock(returncode=0, stdout="Fallback response from second candidate", stderr=""),
-            ]
-            res = self.agent.tool_pi_agent("help me analyze")
-            self.assertTrue(res["success"])
-            self.assertEqual(len(res["attempted_models"]), 2)
-            self.assertIn("Fallback response", res["output"])
-
-    def test_tool_pi_agent_with_session_and_prompt(self):
-        with patch("shutil.which", return_value="/usr/bin/pi"), \
-             patch("os.path.exists", return_value=True), \
-             patch("subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(returncode=0, stdout="Pi session answer", stderr="")
-            res = self.agent.tool_pi_agent(
+            mock_run.return_value = MagicMock(returncode=0, stdout="agy session answer", stderr="")
+            res = self.agent.tool_agy_agent(
                 prompt="檢查狀態",
                 session_id="chat123",
-                append_system_prompt="System prompt text",
+                system_prompt="System prompt text",
             )
             self.assertTrue(res["success"])
-            self.assertIn("Pi session answer", res["output"])
+            self.assertIn("agy session answer", res["output"])
             called_cmd = mock_run.call_args[0][0]
-            self.assertIn("--session-id", called_cmd)
-            self.assertIn("telegram-chat123", called_cmd)
-            self.assertIn("--append-system-prompt", called_cmd)
-            self.assertIn("System prompt text", called_cmd)
+            full_prompt = called_cmd[-1]
+            self.assertIn("System prompt text", full_prompt)
+            self.assertIn("先前問題", full_prompt)
+            self.assertIn("檢查狀態", full_prompt)
 
-    def test_clean_pi_output(self):
-        raw = "\x1b[32mWarning: No project session found with id 'xyz'\nwarning: another warning\n實際輸出結果\x1b[0m"
-        cleaned = self.agent._clean_pi_output(raw)
+    def test_clean_cli_output(self):
+        raw = "\x1b[32mWarning: minor warning\nwarning: another warning\n實際輸出結果\x1b[0m"
+        cleaned = self.agent._clean_cli_output(raw)
         self.assertEqual(cleaned, "實際輸出結果")
 
-    def test_ask_delegates_to_pi_agent_when_available(self):
-        with patch("shutil.which", return_value="/usr/bin/pi"), \
-             patch("os.path.exists", return_value=True), \
-             patch.object(self.agent, "tool_pi_agent", return_value={"success": True, "output": "Pi Agent 診斷完成。"}) as mock_pi:
+    def test_ask_delegates_to_agy_agent_when_available(self):
+        with patch.object(self.agent, "_find_agy_bin", return_value="/home/pi/.local/bin/agy"), \
+             patch.object(self.agent, "tool_agy_agent", return_value={"success": True, "output": "agy 診斷完成。"}) as mock_agy:
             ans = self.agent.ask("檢查目前架構", session_id="chat-42")
-            self.assertEqual(ans, "Pi Agent 診斷完成。")
-            mock_pi.assert_called_once()
-            self.assertEqual(mock_pi.call_args[1]["session_id"], "chat-42")
+            self.assertEqual(ans, "agy 診斷完成。")
+            mock_agy.assert_called_once()
+            self.assertEqual(mock_agy.call_args[1]["session_id"], "chat-42")
 
-    def test_ask_falls_back_to_builtin_react_when_pi_fails(self):
-        with patch("shutil.which", return_value="/usr/bin/pi"), \
-             patch("os.path.exists", return_value=True), \
-             patch.object(self.agent, "tool_pi_agent", return_value={"success": False, "error": "timeout"}), \
+    def test_ask_falls_back_to_builtin_react_when_agy_fails(self):
+        with patch.object(self.agent, "_find_agy_bin", return_value="/home/pi/.local/bin/agy"), \
+             patch.object(self.agent, "tool_agy_agent", return_value={"success": False, "error": "timeout"}), \
              patch.object(self.agent, "_call_llm", return_value='{"action": "final_answer", "answer": "ReAct 備援結論"}'):
             ans = self.agent.ask("檢查目前架構")
             self.assertEqual(ans, "ReAct 備援結論")
 
-    def test_clear_session_removes_pi_session_file(self):
-        pi_dir = os.path.join(self.temp_dir.name, "pi_agent")
-        pi_sessions_dir = os.path.join(pi_dir, "sessions", "project")
-        os.makedirs(pi_sessions_dir, exist_ok=True)
-        session_file = os.path.join(pi_sessions_dir, "2026-10-27_telegram-chat99.jsonl")
-        with open(session_file, "w") as f:
-            f.write("{}")
-
-        with patch.dict(os.environ, {"PI_CODING_AGENT_DIR": pi_dir}):
-            self.agent.get_or_create_session("chat99")
-            self.assertTrue(os.path.exists(session_file))
-            self.agent.clear_session("chat99")
-            self.assertFalse(os.path.exists(session_file))
+    def test_clear_session_clears_context(self):
+        session = self.agent.get_or_create_session("chat99")
+        session.add_user_message("hello")
+        self.assertEqual(len(session.history), 1)
+        self.agent.clear_session("chat99")
+        self.assertEqual(len(session.history), 0)
 
     def test_tool_registry_registration_and_execution(self):
         registry = ToolRegistry()
@@ -406,6 +391,29 @@ class TestTelegramBotAskCommand(unittest.TestCase):
             self.bot.maintenance_agent.ask.assert_called_once_with("Top10 資料截止至 2026-04-02 日期瑕疵？", session_id="10")
         self.bot.handle_command(20, "Top10 內容", "Top10 內容", user_id=20)
         self.assertIn("歡迎使用", self.bot.send_message.call_args.args[1])
+
+    def test_authorized_natural_language_user_can_use_free_text_and_ask(self):
+        bot = TelegramBotHandler(
+            token="test-token",
+            owner_user_id="10",
+            natural_language_user_ids="6726746995",
+        )
+        bot.send_message = Mock()
+        with patch.object(bot.maintenance_agent, "ask", return_value="已查詢。") as mock_ask:
+            bot.handle_command(6726746995, "台積電最近怎麼樣？", "台積電最近怎麼樣？", user_id=6726746995)
+            time.sleep(0.1)
+            mock_ask.assert_called_once_with("台積電最近怎麼樣？", session_id="6726746995")
+
+            bot.handle_command(6726746995, "/ask", "/ask 為什麼 2330 PB 是空白", user_id=6726746995)
+            time.sleep(0.1)
+            self.assertEqual(mock_ask.call_count, 2)
+
+        bot.handle_command(6726746995, "/help", "/help", user_id=6726746995)
+        self.assertIn("自然語言互動", bot.send_message.call_args.args[1])
+
+        # Other owner-only commands remain restricted
+        bot.handle_command(6726746995, "/status", "/status", user_id=6726746995)
+        self.assertIn("僅限系統負責人", bot.send_message.call_args.args[1])
 
 
 class TestValuationServiceAndIntegration(unittest.TestCase):
