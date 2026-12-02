@@ -111,11 +111,11 @@ class MaintenanceAgent:
             parameters={},
         )
         self.registry.register_tool(
-            name="pi_agent",
-            description="呼叫主機上的 Pi Coding Agent (pi CLI) 執行高階專案程式碼審視、複雜問題排查或自主修復建議。",
-            handler=self.tool_pi_agent,
+            name="agy_agent",
+            description="呼叫主機上的 Antigravity CLI (agy) 執行高階專案程式碼審視、複雜問題排查或系統狀態查詢。",
+            handler=self.tool_agy_agent,
             parameters={
-                "prompt": {"type": "string", "description": "要發送給 Pi Agent 的任務提示詞", "required": True},
+                "prompt": {"type": "string", "description": "要發送給 agy 的任務提示詞", "required": True},
                 "timeout": {"type": "integer", "description": "逾時秒數 (預設 120 秒)", "required": False, "default": 120},
             },
         )
@@ -318,42 +318,23 @@ class MaintenanceAgent:
 
         return GitHubAuditor().run_full_audit()
 
-    def _get_pi_model_candidates(self) -> List[str]:
-        """Maps active provider chain into pi CLI model strings, guaranteeing local/active at the end."""
-        chain = self.ai_provider_store.get_chain()
-        mapped: List[str] = []
-        for entry in chain:
-            if "/" not in entry:
-                continue
-            prov, model = entry.split("/", 1)
-            clean_model = model.replace("models/", "").strip()
-            if prov in ("gemma", "google"):
-                mapped.append(f"google/{clean_model}")
-            elif prov == "openai":
-                mapped.append(f"openai/{clean_model}")
-            elif prov == "local":
-                mapped.append(f"local/{clean_model}")
+    def _find_agy_bin(self) -> Optional[str]:
+        """Locates the Antigravity CLI (agy) binary on the host."""
+        return shutil.which("agy") or next(
+            (
+                path
+                for path in (
+                    os.path.expanduser("~/.local/bin/agy"),
+                    "/usr/local/bin/agy",
+                    "/usr/bin/agy",
+                )
+                if os.path.exists(path)
+            ),
+            None,
+        )
 
-        # Ensure default cloud models are present if chain is empty or missing them
-        for default_cand in ["google/gemini-3.5-flash-lite", "google/gemini-3.5-flash", "openai/gpt-4o-mini"]:
-            if default_cand not in mapped:
-                mapped.insert(len(mapped) - 1 if "local/active" in mapped else len(mapped), default_cand)
-
-        # De-duplicate while preserving strength order
-        deduped: List[str] = []
-        for m in mapped:
-            if m not in deduped:
-                deduped.append(m)
-
-        # Guarantee local/active is strictly at the tail end
-        if "local/active" in deduped:
-            deduped.remove("local/active")
-        deduped.append("local/active")
-
-        return deduped
-
-    def _clean_pi_output(self, text: str) -> str:
-        """Strips ANSI escape codes and CLI startup warnings from pi output."""
+    def _clean_cli_output(self, text: str) -> str:
+        """Strips ANSI escape codes and CLI startup warnings from CLI output."""
         cleaned = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", text)
         lines = cleaned.splitlines()
         while lines and (
@@ -363,90 +344,109 @@ class MaintenanceAgent:
             lines.pop(0)
         return "\n".join(lines).strip()
 
-    def tool_pi_agent(
+    def _build_agy_prompt(
+        self,
+        prompt: str,
+        session_id: Optional[str] = None,
+        system_prompt: Optional[str] = None,
+    ) -> str:
+        """Builds a single-turn prompt for `agy -p`, including system instructions and prior turns."""
+        sections: List[str] = []
+        if system_prompt:
+            sections.append(f"【系統指令】\n{system_prompt.strip()}")
+
+        if session_id and session_id in self.sessions:
+            history = self.sessions[session_id].history
+            # Exclude the current user message if ask() already appended it at the tail
+            prior = history[:-1] if history and history[-1].get("role") == "user" else history
+            recent = prior[-6:]
+            if recent:
+                history_lines = []
+                for msg in recent:
+                    role = "使用者" if msg.get("role") == "user" else "助理"
+                    content = str(msg.get("content", "")).strip()
+                    if content:
+                        history_lines.append(f"{role}：{content[:500]}")
+                if history_lines:
+                    sections.append("【近期對話紀錄】\n" + "\n".join(history_lines))
+
+        sections.append(f"【目前問題】\n{str(prompt).strip()}")
+        return "\n\n".join(sections)
+
+    def tool_agy_agent(
         self,
         prompt: str,
         timeout: int = 120,
         session_id: Optional[str] = None,
-        append_system_prompt: Optional[str] = None,
+        system_prompt: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Invokes Pi Coding Agent CLI on host with automated strength-ranked fallback.
-        Tries cloud models first by capability, cascading to local/active as the ultimate safety net.
+        Invokes Antigravity CLI (`agy -p`) on the host for natural-language queries and diagnostics.
         """
-        pi_bin = shutil.which("pi") or ("/usr/bin/pi" if os.path.exists("/usr/bin/pi") else None)
-        if not (pi_bin and os.path.exists(pi_bin)):
+        agy_bin = self._find_agy_bin()
+        if not (agy_bin and os.path.exists(agy_bin)):
             return {
                 "success": False,
-                "error": "主機上未安裝 pi CLI，請先確認已安裝 @earendil-works/pi-coding-agent。",
+                "error": "主機上未安裝 agy CLI。",
             }
 
         safe_timeout = min(max(int(timeout), 10), 180)
-        candidates = self._get_pi_model_candidates()
         from src.agent.shell_tools import redact_secrets, _truncate
 
-        session_args: List[str] = []
-        if session_id:
-            clean_sid = re.sub(r"[^a-zA-Z0-9_-]", "_", str(session_id))
-            session_args = ["--session-id", f"telegram-{clean_sid}"]
-        else:
-            session_args = ["--no-session"]
+        full_prompt = self._build_agy_prompt(
+            prompt=prompt,
+            session_id=session_id,
+            system_prompt=system_prompt,
+        )
+        agy_model = os.environ.get("AGY_MODEL", "").strip()
+        cmd = [
+            agy_bin,
+            "--output-format",
+            "text",
+            "--dangerously-skip-permissions",
+            "--print-timeout",
+            f"{safe_timeout}s",
+        ]
+        if agy_model:
+            cmd.extend(["--model", agy_model])
+        cmd.append(f"-p={full_prompt}")
 
-        sys_prompt_args: List[str] = []
-        if append_system_prompt:
-            sys_prompt_args = ["--append-system-prompt", append_system_prompt]
+        logger.info("Attempting agy CLI execution...")
+        try:
+            res = subprocess.run(
+                cmd,
+                cwd=PROJECT_ROOT,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=safe_timeout + 10,
+            )
+            out = self._clean_cli_output(res.stdout)
+            err = res.stderr.strip()
 
-        last_error = ""
-        attempted_models: List[str] = []
+            if res.returncode == 0 and out:
+                return {
+                    "success": True,
+                    "model_used": agy_model or "agy/default",
+                    "exit_code": 0,
+                    "output": _truncate(redact_secrets(out)),
+                }
 
-        for model_id in candidates:
-            attempted_models.append(model_id)
-            logger.info(f"Attempting Pi Agent execution with model: {model_id}...")
-            try:
-                cmd = (
-                    [pi_bin, "-p"]
-                    + session_args
-                    + sys_prompt_args
-                    + ["--model", model_id, str(prompt)]
-                )
-                res = subprocess.run(
-                    cmd,
-                    cwd=PROJECT_ROOT,
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True,
-                    text=True,
-                    timeout=safe_timeout,
-                )
-                out = self._clean_pi_output(res.stdout)
-                err = res.stderr.strip()
-
-                if res.returncode == 0 and out:
-                    return {
-                        "success": True,
-                        "model_used": model_id,
-                        "exit_code": 0,
-                        "output": _truncate(redact_secrets(out)),
-                        "attempted_models": attempted_models,
-                    }
-
-                error_detail = err or out
-                last_error = f"Model {model_id} failed (code {res.returncode}): {error_detail[:200]}"
-                logger.warning(
-                    f"Pi Agent model {model_id} failed: {error_detail[:150]}, falling back to next candidate..."
-                )
-
-            except subprocess.TimeoutExpired:
-                last_error = f"Model {model_id} timed out after {safe_timeout}s"
-                logger.warning(last_error)
-            except Exception as e:
-                last_error = f"Model {model_id} unexpected exception: {e}"
-                logger.warning(last_error)
-
-        return {
-            "success": False,
-            "error": f"所有候選模型均調用失敗：{last_error}",
-            "attempted_models": attempted_models,
-        }
+            error_detail = err or out
+            error_msg = f"agy failed (code {res.returncode}): {error_detail[:200]}"
+            logger.warning(error_msg)
+            return {
+                "success": False,
+                "error": error_msg,
+            }
+        except subprocess.TimeoutExpired:
+            error_msg = f"agy timed out after {safe_timeout}s"
+            logger.warning(error_msg)
+            return {"success": False, "error": error_msg}
+        except Exception as e:
+            error_msg = f"agy unexpected exception: {e}"
+            logger.warning(error_msg)
+            return {"success": False, "error": error_msg}
 
     def tool_inspect_system_load(self) -> Dict[str, Any]:
         """Inspects host CPU load average and processes in R (running) or D (disk I/O wait) state."""
@@ -540,27 +540,10 @@ class MaintenanceAgent:
         return self.sessions[session_id]
 
     def clear_session(self, session_id: str):
-        """Clears memory for a specific session, including any Pi CLI session storage."""
+        """Clears memory for a specific session."""
         if session_id in self.sessions:
             self.sessions[session_id].clear()
             logger.info(f"Cleared session context for {session_id}")
-
-        try:
-            clean_sid = re.sub(r"[^a-zA-Z0-9_-]", "_", str(session_id))
-            pi_dir = os.environ.get("PI_CODING_AGENT_DIR") or os.path.expanduser("~/.pi/agent")
-            sessions_root = os.path.join(pi_dir, "sessions")
-            if os.path.exists(sessions_root):
-                for root, _, files in os.walk(sessions_root):
-                    for fname in files:
-                        if fname.endswith(f"telegram-{clean_sid}.jsonl") or fname.endswith(f"{clean_sid}.jsonl"):
-                            try:
-                                os.remove(os.path.join(root, fname))
-                                logger.info(f"Removed Pi agent session file: {fname}")
-                            except Exception:
-                                # Ignore individual session file removal errors
-                                pass
-        except Exception as e:
-            logger.warning(f"Failed to clean Pi agent session files for {session_id}: {e}")
 
     # ---------------------------------------------------------
     # ReAct / Tool-Calling Reasoning Loop
@@ -714,8 +697,8 @@ class MaintenanceAgent:
 
     def ask(self, user_question: str, session_id: Optional[str] = None) -> str:
         """
-        Processes user question through Pi Coding Agent CLI (if available) with automated
-        fallback models, or falls back to built-in ReAct loop.
+        Processes user question through Antigravity CLI (`agy`, if available),
+        or falls back to the built-in ReAct loop.
         Returns detailed, diagnostic answer formatted for Telegram.
         """
         # Session context
@@ -724,32 +707,32 @@ class MaintenanceAgent:
         else:
             session = SessionContext(session_id="ephemeral")
 
-        session.add_user_message(f"負責人問題：{user_question}")
+        session.add_user_message(f"問題：{user_question}")
 
-        # Check if Pi CLI is available on the system
-        pi_bin = shutil.which("pi") or ("/usr/bin/pi" if os.path.exists("/usr/bin/pi") else None)
-        if pi_bin and not getattr(self, "_force_builtin_react", False):
-            logger.info("Delegating maintenance question to host Pi Coding Agent CLI...")
-            pi_system_prompt = (
+        # Check if agy CLI is available on the system
+        agy_bin = self._find_agy_bin()
+        if agy_bin and not getattr(self, "_force_builtin_react", False):
+            logger.info("Delegating maintenance question to host agy CLI...")
+            agy_system_prompt = (
                 "你是 GVW 智能選股系統 (gvw_screener) 樹莓派主機的運維工程師 (SRE & Maintenance Copilot)。\n"
                 f"專案目錄在目前工作目錄 ({PROJECT_ROOT})；systemd 使用者服務為 `gvw_bot`。\n"
-                "你的任務是自主找出並排查資料缺失、排程異常、服務故障、硬體資源或外部 API 限流問題。\n"
+                "你的任務是自主找出並排查資料缺失、排程異常、服務故障、硬體資源或外部 API 限流問題，並回答使用者關於系統與台股資料的提問。\n"
                 "你可以使用 bash 或 read 工具直接查證主機現況（如 ps, free, df, uptime, systemctl --user status gvw_bot, logs, sqlite3 等），"
-                "並直接以繁體中文提供清晰、專業、精簡的診斷分析報告（包含：結論與現況、已查證項目、後續建議）。\n"
+                "並直接以繁體中文提供清晰、專業、精簡的分析報告（包含：結論與現況、已查證項目、後續建議）。\n"
                 "嚴格禁止執行刪除檔案、格式化或重新開機等破壞性操作，不可讀取或洩漏任何敏感金鑰或憑證。"
             )
-            pi_res = self.tool_pi_agent(
+            agy_res = self.tool_agy_agent(
                 prompt=user_question,
                 timeout=120,
                 session_id=session_id,
-                append_system_prompt=pi_system_prompt,
+                system_prompt=agy_system_prompt,
             )
-            if pi_res.get("success") and pi_res.get("output"):
-                answer = pi_res["output"].strip()
+            if agy_res.get("success") and agy_res.get("output"):
+                answer = agy_res["output"].strip()
                 session.add_assistant_message(answer)
                 return answer
             logger.warning(
-                f"Pi Agent execution failed ({pi_res.get('error', 'unknown')}), falling back to built-in ReAct loop..."
+                f"agy CLI execution failed ({agy_res.get('error', 'unknown')}), falling back to built-in ReAct loop..."
             )
 
         tools_doc = self.registry.generate_prompt_documentation()
