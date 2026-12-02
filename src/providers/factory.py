@@ -33,7 +33,13 @@ class DataProviderFactory:
     def get_valuation(self, ticker: str) -> Optional[Dict[str, Any]]:
         return self.valuation_service.get_valuation(ticker)
 
+    @staticmethod
+    def _is_tw_ticker(ticker: str) -> bool:
+        return str(ticker).strip().isdigit()
+
     def _enrich_valuation(self, ticker: str, data: Dict[str, Any]) -> None:
+        if not self._is_tw_ticker(ticker):
+            return
         try:
             val = self.get_valuation(ticker)
             if not val:
@@ -147,11 +153,12 @@ class DataProviderFactory:
     def fetch_all_data(self, ticker: str) -> Optional[Dict[str, Any]]:
         """
         Attempts to fetch fundamental/financial data across available providers.
+        Non-numeric tickers (e.g. US stocks) route directly to Yahoo Finance.
         """
         providers = (
-            ("TWSE", self.twse),
-            ("FinMind", self.finmind),
-            ("Yahoo Finance", self.yahoo),
+            (("TWSE", self.twse), ("FinMind", self.finmind), ("Yahoo Finance", self.yahoo))
+            if self._is_tw_ticker(ticker)
+            else (("Yahoo Finance", self.yahoo),)
         )
         for name, provider in providers:
             try:
@@ -168,10 +175,16 @@ class DataProviderFactory:
     def fetch_price_history(self, ticker: str, days: int = 365) -> List[Dict[str, Any]]:
         """
         Fetch historical price/K-line data.
-        Tries FinMind first, falls back to Yahoo Finance.
+        Tries FinMind first for TW tickers, falls back to Yahoo Finance.
+        Non-numeric tickers (e.g. US stocks) route directly to Yahoo Finance.
         """
         yahoo_not_found = None
-        for name, provider in (("FinMind", self.finmind), ("Yahoo Finance", self.yahoo)):
+        providers = (
+            (("FinMind", self.finmind), ("Yahoo Finance", self.yahoo))
+            if self._is_tw_ticker(ticker)
+            else (("Yahoo Finance", self.yahoo),)
+        )
+        for name, provider in providers:
             try:
                 prices = self._valid_price_history(
                     provider.fetch_price_history(ticker, days=days),

@@ -1234,5 +1234,47 @@ class TestBotAndScheduler(unittest.TestCase):
         self.assertFalse(os.path.exists(captured_paths[0]))
         self.assertFalse(os.path.exists(os.path.dirname(captured_paths[0])))
 
+    def test_us_stock_lookup_and_analyze_commands(self):
+        from src.analysis.ai_analyst import is_supported_ticker
+
+        self.assertTrue(is_supported_ticker("AAPL"))
+        self.assertTrue(is_supported_ticker("BRK.B"))
+        self.assertTrue(is_supported_ticker("2330"))
+        self.assertFalse(is_supported_ticker("123"))
+        self.assertFalse(is_supported_ticker("TOOLONGTICKER"))
+
+        self.ai_store.request(123, 123)
+        self.ai_store.decide(123, approved=True)
+        bot = TelegramBotHandler(token="test-token", ai_access_store=self.ai_store)
+        bot.send_message = Mock()
+        bot._send_trade_chart = Mock()
+
+        fake_stock = {
+            "ticker": "AAPL",
+            "name": "Apple Inc.",
+            "basic_info": {"name": "Apple Inc.", "pe": 30.0, "pb": 40.0, "yield": 0.5, "roe": 140.0},
+            "financials": {"income_statement": {"net_income": 100}, "balance_sheet": {"total_equity": 100}},
+            "prices": [{"date": "2026-12-01", "close": 230.5}],
+        }
+        fake_state = Mock()
+        fake_state.get_stock_data.return_value = fake_stock
+        fake_state.get_ranks.return_value = {"data": []}
+
+        with patch("gvw_bot.bot_handler.StateManager", return_value=fake_state), \
+             patch("gvw_bot.bot_handler.get_suggested_price", return_value="220.0 ~ 235.0"):
+            bot.handle_command(123, "AAPL", "AAPL", user_id=123)
+
+        sent_msgs = [call.args[1] for call in bot.send_message.call_args_list]
+        self.assertTrue(any("Apple Inc. (AAPL) 🇺🇸" in m and "230.50 美元 (USD)" in m for m in sent_msgs), sent_msgs)
+
+        bot.send_message.reset_mock()
+        with patch("gvw_bot.bot_handler.StateManager", return_value=fake_state), \
+             patch("gvw_bot.bot_handler.analyze_stock", return_value="美股多空分析") as mock_analyze:
+            bot.handle_command(123, "/analyze", "/analyze aapl", user_id=123)
+
+        mock_analyze.assert_called_once_with("AAPL")
+        self.assertIn("AAPL 個股 AI 評估", bot.send_message.call_args_list[-1].args[1])
+
+
 if __name__ == "__main__":
     unittest.main()

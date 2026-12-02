@@ -908,5 +908,43 @@ class SingleInstanceLockTests(unittest.TestCase):
             self.assertEqual(other.returncode, 1)
 
 
+class USStockFactoryRoutingTests(unittest.TestCase):
+    def test_us_ticker_routes_directly_to_yahoo_skipping_twse_and_finmind(self):
+        twse = Mock()
+        finmind = Mock()
+        yahoo = Mock()
+        yahoo.fetch_stock_data.return_value = {
+            "ticker": "AAPL",
+            "source": "yahoo_finance",
+            "basic_info": {"name": "Apple Inc.", "pe": 30.0, "pb": 40.0, "yield": 0.5, "roe": 140.0},
+            "financials": {"income_statement": {"revenue": 100}},
+        }
+        yahoo.fetch_price_history.return_value = [
+            {"date": "2026-12-01", "close": 230.5},
+        ]
+        valuation = Mock()
+
+        factory = DataProviderFactory(
+            twse_adapter=twse,
+            finmind_adapter=finmind,
+            yahoo_adapter=yahoo,
+            valuation_service=valuation,
+        )
+
+        data = factory.fetch_all_data("AAPL")
+        prices = factory.fetch_price_history("NVDA", days=30)
+
+        self.assertIsNotNone(data)
+        self.assertEqual(data["ticker"], "AAPL")
+        twse.fetch_stock_data.assert_not_called()
+        finmind.fetch_stock_data.assert_not_called()
+        valuation.get_valuation.assert_not_called()
+        yahoo.fetch_stock_data.assert_called_once_with("AAPL")
+
+        self.assertEqual(len(prices), 1)
+        finmind.fetch_price_history.assert_not_called()
+        yahoo.fetch_price_history.assert_called_once_with("NVDA", days=30)
+
+
 if __name__ == "__main__":
     unittest.main()
