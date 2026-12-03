@@ -1107,7 +1107,17 @@ class TelegramBotHandler:
 
     @staticmethod
     def _resolve_systemd_service_name() -> str:
-        """Return the active systemd user service name ('gvw' preferred, fallback 'gvw_bot')."""
+        """Return the systemd user service name running this process ('gvw_bot' or 'gvw')."""
+        try:
+            with open("/proc/self/cgroup", "r", encoding="utf-8") as f:
+                cgroup_text = f.read()
+            match = re.search(r"/(gvw_bot|gvw)\.service\b", cgroup_text)
+            if match:
+                return match.group(1)
+        except OSError:
+            # /proc/self/cgroup is unavailable on non-Linux or mocked test environments
+            pass
+
         for name in ("gvw", "gvw_bot"):
             try:
                 res = subprocess.run(
