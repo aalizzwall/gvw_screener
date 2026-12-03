@@ -224,7 +224,7 @@ class AutoPilot:
                                 clean_ticker = raw_ticker if re.fullmatch(r"[A-Za-z0-9._-]{1,16}", raw_ticker) else ""
                                 if clean_ticker:
                                     universe = self.state.get_universe() or {}
-                                    clean_ticker = next((k for k in universe if k == clean_ticker), clean_ticker)
+                                    clean_ticker = next((k for k in universe if k == clean_ticker), "")
                                 return {
                                     "decision": str(parsed["decision"]),
                                     "ticker": clean_ticker,

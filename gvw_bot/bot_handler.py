@@ -1057,11 +1057,12 @@ class TelegramBotHandler:
                 cwd=parent_dir,
             ).strip()[:7]
 
+            service_name = self._resolve_systemd_service_name()
             msg = (
                 f"🚀 <b>系統代碼更新成功！</b>\n\n"
                 f"• 版本變更：<code>{local_rev[:7]}</code> ➔ <code>{new_rev}</code>\n"
                 f"• 更新內容：\n<code>{html.escape(log_diff)}</code>\n\n"
-                f"正在重啟 <code>gvw_bot</code> 服務..."
+                f"正在重啟 <code>{service_name}</code> 服務..."
             )
             self.send_message(chat_id, msg)
 
@@ -1088,9 +1089,9 @@ class TelegramBotHandler:
 
             time.sleep(1.5)
 
-            logger.info("Restarting gvw_bot service via systemctl...")
+            logger.info(f"Restarting {service_name} service via systemctl...")
             try:
-                subprocess.Popen(["systemctl", "--user", "restart", "gvw_bot"])
+                subprocess.Popen(["systemctl", "--user", "restart", service_name])
             except Exception as se:
                 logger.warning(f"Could not trigger systemctl restart: {se}")
                 self.send_message(
@@ -1103,6 +1104,24 @@ class TelegramBotHandler:
             self.send_message(chat_id, f"❌ 更新程序異常：<code>{html.escape(str(e))}</code>")
         finally:
             self._updating = False
+
+    @staticmethod
+    def _resolve_systemd_service_name() -> str:
+        """Return the active systemd user service name ('gvw' preferred, fallback 'gvw_bot')."""
+        for name in ("gvw", "gvw_bot"):
+            try:
+                res = subprocess.run(
+                    ["systemctl", "--user", "is-active", "--quiet", name],
+                    timeout=5,
+                )
+                if res.returncode == 0:
+                    return name
+            except Exception:
+                # systemctl may be unavailable in test or sandboxed environments
+                pass
+        if os.path.exists(os.path.expanduser("~/.config/systemd/user/gvw.service")):
+            return "gvw"
+        return "gvw_bot"
 
     def _execute_github_audit(self, chat_id: Union[int, str]) -> None:
         """Runs full GitHub audit on-demand and reports results to Telegram."""

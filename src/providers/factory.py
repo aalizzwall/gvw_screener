@@ -166,7 +166,7 @@ class DataProviderFactory:
                 if self._has_stock_data(data):
                     self._enrich_valuation(ticker, data)
                     return data
-                logger.warning("[FACTORY] %s returned no usable stock data for %s", name, ticker)
+                logger.warning("[FACTORY] %s returned no usable stock data", name)
             except Exception as e:
                 logger.warning("[FACTORY] %s failed (%s)", name, type(e).__name__)
 
@@ -192,10 +192,10 @@ class DataProviderFactory:
                 )
                 if prices:
                     return prices
-                logger.warning("[FACTORY] %s returned no usable prices for %s", name, ticker)
+                logger.warning("[FACTORY] %s returned no usable prices", name)
             except TickerNotFoundError as e:
                 yahoo_not_found = e
-                logger.warning("[FACTORY] Yahoo confirmed missing market symbols for %s", ticker)
+                logger.warning("[FACTORY] Yahoo confirmed missing market symbols")
             except Exception as e:
                 logger.warning("[FACTORY] %s price history failed (%s)", name, type(e).__name__)
 
