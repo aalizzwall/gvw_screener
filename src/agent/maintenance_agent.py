@@ -13,13 +13,7 @@ from src.diagnostics.doctor import GVWDoctor
 from src.agent.tool_registry import ToolRegistry
 from src.agent.session_context import SessionContext
 from src.agent.shell_tools import ShellToolkit
-from src.analysis.model_prober import get_intra_provider_pool
-from src.analysis.ai_analyst import (
-    _PROVIDERS,
-    _provider_key,
-    _resolve_model,
-    _request_completion,
-)
+from src.analysis.ai_analyst import _PROVIDERS, call_llm_chain
 
 logger = logging.getLogger("gvw.agent.maintenance")
 
@@ -610,50 +604,17 @@ class MaintenanceAgent:
         failed_models: Optional[Set[str]] = None,
     ) -> str:
         """Invokes active LLM provider chain with Two-Tier model and provider fallback."""
-        chain = self.ai_provider_store.get_chain()
-        local_url = self.ai_provider_store.get_local_base_url()
-        skip_set = failed_models if failed_models is not None else set()
-
-        for entry in chain:
-            name, model = entry.split("/", 1) if "/" in entry else (entry, "")
-            if name not in _PROVIDERS:
-                continue
-            key = _provider_key(name, local_base_url=local_url)
-            if not key:
-                continue
-
-            # Tier 1: Intra-provider model pool fallback
-            pool = get_intra_provider_pool(name, key, local_base_url=local_url, preferred_model=model)
-            for cand_model in pool:
-                model_key = f"{name}/{cand_model}"
-                if model_key in skip_set:
-                    continue
-
-                try:
-                    actual_model = _resolve_model(name, cand_model, local_base_url=local_url)
-                    return _request_completion(name, key, actual_model, messages, max_tokens=2500)
-                except Exception as e:
-                    logger.warning(
-                        f"MaintenanceAgent LLM call failed with {name}/{cand_model}: {e}"
-                    )
-                    skip_set.add(model_key)
-                    status = getattr(getattr(e, "response", None), "status_code", None)
-                    err_msg = str(e).lower()
-                    if (
-                        status == 401
-                        or "credit_balance_exhausted" in err_msg
-                        or "insufficient_quota" in err_msg
-                    ):
-                        # Auth failure or zero credits affects whole provider; cascade to next provider (Tier 2)
-                        for m in pool:
-                            skip_set.add(f"{name}/{m}")
-                        break
-                    continue
-
-        if skip_set and failed_models is not None:
-            failed_models.clear()
-
-        raise RuntimeError("所有 AI Provider 與備援模型均無法調用，無法進行維護模式診斷。")
+        try:
+            return call_llm_chain(
+                self.ai_provider_store,
+                messages,
+                max_tokens=2500,
+                skip_models=failed_models,
+            )
+        except RuntimeError:
+            if failed_models:
+                failed_models.clear()
+            raise RuntimeError("所有 AI Provider 與備援模型均無法調用，無法進行維護模式診斷。")
 
     def _normalize_action_dict(self, action_dict: Dict[str, Any]) -> Dict[str, Any]:
         """Auto-repairs common minor LLM argument discrepancies (e.g. bash args)."""

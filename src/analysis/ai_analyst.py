@@ -2,7 +2,7 @@ import json
 import logging
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
 
@@ -828,3 +828,49 @@ def check_providers(chain: Optional[List[str]] = None) -> List[Dict[str, Any]]:
 
         results.append(result)
     return results
+
+
+def call_llm_chain(
+    store: Any,
+    messages: List[Dict[str, str]],
+    max_tokens: int,
+    skip_models: Optional[Set[str]] = None,
+) -> str:
+    """Invoke the configured LLM provider chain with Two-Tier model and provider fallback."""
+    chain = store.get_chain() if store and hasattr(store, "get_chain") else []
+    local_url = store.get_local_base_url() if store and hasattr(store, "get_local_base_url") else ""
+
+    for entry in chain or []:
+        name, model = entry.split("/", 1) if "/" in entry else (entry, "")
+        if name not in _PROVIDERS:
+            continue
+        key = _provider_key(name, local_base_url=local_url)
+        if not key:
+            continue
+
+        pool = get_intra_provider_pool(name, key, local_base_url=local_url, preferred_model=model)
+        for cand_model in pool:
+            model_key = f"{name}/{cand_model}"
+            if skip_models is not None and model_key in skip_models:
+                continue
+            try:
+                actual_model = _resolve_model(name, cand_model, local_base_url=local_url)
+                return _request_completion(name, key, actual_model, messages, max_tokens=max_tokens)
+            except Exception as e:
+                logger.warning("LLM chain call failed with %s/%s: %s", name, cand_model, e)
+                if skip_models is not None:
+                    skip_models.add(model_key)
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                err_msg = str(e).lower()
+                if (
+                    status == 401
+                    or "credit_balance_exhausted" in err_msg
+                    or "insufficient_quota" in err_msg
+                ):
+                    if skip_models is not None:
+                        for m in pool:
+                            skip_models.add(f"{name}/{m}")
+                    break
+                continue
+
+    raise RuntimeError("所有 AI Provider 與備援模型均無法調用。")

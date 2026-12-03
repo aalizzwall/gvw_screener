@@ -4,7 +4,12 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from src.analysis.ai_analyst import analyze_stock, check_providers, _request_completion
+from src.analysis.ai_analyst import (
+    analyze_stock,
+    call_llm_chain,
+    check_providers,
+    _request_completion,
+)
 from src.analysis.model_prober import _PROBE_CACHE
 from src.state.ai_provider import (
     AIProviderPreferenceStore,
@@ -707,6 +712,38 @@ class TestAIProviderPreferenceStore(unittest.TestCase):
             store.set_chain(["openai/gpt-4o"])
             self.assertEqual(store.get_policy(), "custom")
             self.assertEqual(store.get_chain(), ["openai/gpt-4o"])
+
+    def test_call_llm_chain_cascades_to_next_provider_on_401(self):
+        store = Mock()
+        store.get_chain.return_value = ["openai/gpt-4o", "gemma/gemini-2.5-flash"]
+        store.get_local_base_url.return_value = ""
+
+        auth_err = requests.HTTPError("401 Unauthorized")
+        auth_err.response = Mock(status_code=401)
+        skip_models = set()
+
+        with patch("src.analysis.ai_analyst._provider_key", side_effect=["sk-bad", "gm-good"]), \
+             patch(
+                 "src.analysis.ai_analyst.get_intra_provider_pool",
+                 side_effect=[["gpt-4o", "gpt-4o-mini"], ["gemini-2.5-flash"]],
+             ), \
+             patch(
+                 "src.analysis.ai_analyst._request_completion",
+                 side_effect=[auth_err, "ok-from-provider-2"],
+             ) as mock_req:
+            result = call_llm_chain(
+                store,
+                [{"role": "user", "content": "ping"}],
+                max_tokens=128,
+                skip_models=skip_models,
+            )
+
+        self.assertEqual(result, "ok-from-provider-2")
+        self.assertEqual(mock_req.call_count, 2)
+        self.assertEqual(mock_req.call_args_list[0].args[0], "openai")
+        self.assertEqual(mock_req.call_args_list[1].args[0], "gemma")
+        self.assertIn("openai/gpt-4o", skip_models)
+        self.assertIn("openai/gpt-4o-mini", skip_models)
 
 
 if __name__ == "__main__":

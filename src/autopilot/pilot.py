@@ -167,8 +167,7 @@ class AutoPilot:
         or requires opening a GitHub Issue ("open_issue").
         """
         try:
-            from src.analysis.ai_analyst import _PROVIDERS, _provider_key, _resolve_model, _request_completion
-            from src.analysis.model_prober import get_intra_provider_pool
+            from src.analysis.ai_analyst import call_llm_chain
 
             store = getattr(self.doctor, "ai_provider_store", None)
             if store is None or not hasattr(store, "get_chain"):
@@ -177,7 +176,6 @@ class AutoPilot:
             chain = store.get_chain()
             if not isinstance(chain, list) or not chain:
                 return None
-            local_url = store.get_local_base_url() if hasattr(store, "get_local_base_url") else ""
 
             replies_formatted = "\n\n".join(
                 f"【倒數第 {len(replies_list) - i} 筆回覆】:\n{r}"
@@ -197,44 +195,28 @@ class AutoPilot:
                 '{"decision": "refresh_stock|ai_failover|open_issue", "ticker": "4-6位數代號或空字串", "reason": "簡短繁體中文原因與標題"}'
             )
 
-            for entry in chain:
-                name, model = entry.split("/", 1) if "/" in entry else (entry, "")
-                if name not in _PROVIDERS:
-                    continue
-                key = _provider_key(name, local_base_url=local_url)
-                if not key:
-                    continue
-                pool = get_intra_provider_pool(name, key, local_base_url=local_url, preferred_model=model)
-                for cand in pool:
-                    try:
-                        actual_model = _resolve_model(name, cand, local_base_url=local_url)
-                        raw = _request_completion(
-                            name, key, actual_model, [{"role": "user", "content": prompt}], max_tokens=256
-                        )
-                        start = raw.find("{")
-                        end = raw.rfind("}")
-                        if start != -1 and end != -1 and end > start:
-                            parsed = json.loads(raw[start : end + 1])
-                            if isinstance(parsed, dict) and parsed.get("decision") in (
-                                "refresh_stock",
-                                "ai_failover",
-                                "open_issue",
-                            ):
-                                raw_ticker = str(parsed.get("ticker") or rep.get("ticker") or "").strip().upper()
-                                clean_ticker = raw_ticker if re.fullmatch(r"[A-Za-z0-9._-]{1,16}", raw_ticker) else ""
-                                if clean_ticker:
-                                    universe = self.state.get_universe() or {}
-                                    clean_ticker = next((k for k in universe if k == clean_ticker), "")
-                                return {
-                                    "decision": str(parsed["decision"]),
-                                    "ticker": clean_ticker,
-                                    "reason": str(parsed.get("reason") or "").strip(),
-                                }
-                    except Exception:
-                        # Fallback to local heuristic rules if AI provider call fails
-                        continue
+            raw = call_llm_chain(store, [{"role": "user", "content": prompt}], max_tokens=256)
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start != -1 and end != -1 and end > start:
+                parsed = json.loads(raw[start : end + 1])
+                if isinstance(parsed, dict) and parsed.get("decision") in (
+                    "refresh_stock",
+                    "ai_failover",
+                    "open_issue",
+                ):
+                    raw_ticker = str(parsed.get("ticker") or rep.get("ticker") or "").strip().upper()
+                    clean_ticker = raw_ticker if re.fullmatch(r"[A-Za-z0-9._-]{1,16}", raw_ticker) else ""
+                    if clean_ticker:
+                        universe = self.state.get_universe() or {}
+                        clean_ticker = next((k for k in universe if k == clean_ticker), "")
+                    return {
+                        "decision": str(parsed["decision"]),
+                        "ticker": clean_ticker,
+                        "reason": str(parsed.get("reason") or "").strip(),
+                    }
         except Exception:
-            # Skip AI agent evaluation if provider modules are unavailable
+            # Skip AI agent evaluation if provider modules or LLM calls fail
             return None
         return None
 
