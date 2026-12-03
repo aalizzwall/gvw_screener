@@ -57,7 +57,7 @@ class AutoPilot:
     # ---------- notification ----------
     def notify_owner(self, text: str, reply_markup: Optional[dict] = None) -> bool:
         if not TELEGRAM_OWNER_USER_ID:
-            logger.info("[autopilot] (no owner configured) %s", redact_sensitive_text(text))
+            logger.info("[autopilot] (no owner configured) skipped notification (%d chars)", len(text))
             return False
         kwargs = {"chat_id": TELEGRAM_OWNER_USER_ID}
         if reply_markup:
@@ -351,7 +351,7 @@ class AutoPilot:
                     if eval_reason:
                         resolution += f"（評估：{eval_reason}）"
                     self.feedback_store.mark_resolved(rep_id, "auto_fixed", resolution)
-                    self._record(f"問題回報 #{rep_id} 自動修復：{resolution}")
+                    self._record(f"問題回報 #{rep_id} 自動修復：已自動重新強制採集 {ticker} 行情與財務估值資料")
                     self._notify_reporter(rep, f"✅ 您的問題回報 #{rep_id} 已自動修復：{resolution}")
                     summary_lines.append(f"• <b>回報 #{rep_id} ({ticker})</b>：🛠️ 可直接修復 ➔ {resolution}")
                     processed.append({"id": rep_id, "action": "auto_fixed", "detail": resolution})
@@ -371,7 +371,7 @@ class AutoPilot:
                     if eval_reason:
                         resolution += f"（評估：{eval_reason}）"
                     self.feedback_store.mark_resolved(rep_id, "auto_fixed", resolution)
-                    self._record(f"問題回報 #{rep_id} 自動修復：{resolution}")
+                    self._record(f"問題回報 #{rep_id} 自動修復：已自動重新強制採集 {ticker} 行情與財務估值資料")
                     self._notify_reporter(rep, f"✅ 您的問題回報 #{rep_id} 已自動修復：{resolution}")
                     summary_lines.append(f"• <b>回報 #{rep_id}</b>：🛠️ 可直接修復 ➔ {resolution}")
                     processed.append({"id": rep_id, "action": "auto_fixed", "detail": resolution})
