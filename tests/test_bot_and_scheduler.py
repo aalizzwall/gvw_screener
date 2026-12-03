@@ -638,6 +638,14 @@ class TestBotAndScheduler(unittest.TestCase):
         self.assertTrue(any("Git fetch 失敗" in c for c in calls))
         self.assertFalse(bot._updating)
 
+    def test_resolve_systemd_service_name_prefers_self_cgroup(self):
+        cgroup_data = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/gvw_bot.service\n"
+        with patch("builtins.open", unittest.mock.mock_open(read_data=cgroup_data)), \
+             patch("gvw_bot.bot_handler.subprocess.run") as mock_run:
+            name = TelegramBotHandler._resolve_systemd_service_name()
+        self.assertEqual(name, "gvw_bot")
+        mock_run.assert_not_called()
+
     def test_get_git_commit_hash(self):
         from gvw_bot.main import get_git_commit_hash
         with patch("gvw_bot.main.subprocess.check_output", return_value="abcdef123456\n"):
