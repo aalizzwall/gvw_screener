@@ -25,7 +25,7 @@ from src.config import (
     TELEGRAM_OWNER_USER_ID,
     TELEGRAM_NATURAL_LANGUAGE_USER_IDS,
 )
-from src.analysis.ai_analyst import analyze_stock, check_providers, _provider_key
+from src.analysis.ai_analyst import analyze_stock, check_providers, _provider_key, is_supported_ticker
 from src.state.ai_access import AIAnalysisAccessStore
 from src.state.ai_provider import (
     AIProviderPreferenceStore,
@@ -526,9 +526,9 @@ class TelegramBotHandler:
             parts = text.split(maxsplit=1) if text.startswith("/") else []
             if len(parts) < 2:
                 self.pending_analysis_chats[chat_id] = str(user_id or "")
-                self.send_message(chat_id, "請輸入 4 至 6 位數的台股代碼進行 AI 分析，例如 2330。")
+                self.send_message(chat_id, "請輸入 4 至 6 位數的台股代碼或美股代碼進行 AI 分析，例如 2330 或 AAPL。")
                 return
-            self._send_stock_analysis(chat_id, parts[1].strip())
+            self._send_stock_analysis(chat_id, parts[1].strip().upper())
 
         elif cmd == "/feedback":
             note_arg = text.split(maxsplit=1)[1].strip() if text.startswith("/") and len(text.split(maxsplit=1)) > 1 else ""
@@ -569,10 +569,11 @@ class TelegramBotHandler:
 
         elif cmd in {"/query", "/stock"}:
             parts = text.split(maxsplit=1)
-            if len(parts) < 2 or not parts[1].strip().isdigit():
-                self.send_message(chat_id, "請輸入要查找的台股代碼，例如：<code>/query 2330</code>", user_id=user_id)
+            ticker_arg = parts[1].strip().upper() if len(parts) >= 2 else ""
+            if not is_supported_ticker(ticker_arg):
+                self.send_message(chat_id, "請輸入要查找的台股或美股代碼，例如：<code>/query 2330</code> 或 <code>/query AAPL</code>", user_id=user_id)
                 return
-            self._send_stock_lookup(chat_id, parts[1].strip(), user_id=user_id)
+            self._send_stock_lookup(chat_id, ticker_arg, user_id=user_id)
 
         elif cmd == "/ai_requests":
             requests_list = self.ai_access_store.pending_requests()
@@ -732,14 +733,14 @@ class TelegramBotHandler:
             ).start()
 
         elif self.pending_analysis_chats.get(chat_id) == str(user_id or ""):
-            ticker = text.strip()
-            if not ticker.isdigit() or not 4 <= len(ticker) <= 6:
-                self.send_message(chat_id, "請輸入 4 至 6 位數的台股代碼，例如 2330；或輸入 /help 查看功能。")
+            ticker = text.strip().upper()
+            if not is_supported_ticker(ticker):
+                self.send_message(chat_id, "請輸入 4 至 6 位數的台股代碼或美股代碼，例如 2330 或 AAPL；或輸入 /help 查看功能。")
                 return
             self.pending_analysis_chats.pop(chat_id, None)
             self._send_stock_analysis(chat_id, ticker)
 
-        elif text.strip().isdigit() and 4 <= len(text.strip()) <= 6:
+        elif (text.strip().isdigit() and 4 <= len(text.strip()) <= 6) or bool(re.match(r"^[A-Z]{1,5}(?:[.-][A-Z]{1,2})?$", text.strip())):
             ticker = text.strip()
             self._send_stock_lookup(chat_id, ticker, user_id=user_id)
 
@@ -1646,14 +1647,16 @@ class TelegramBotHandler:
             return False
         entry_price = float(prices[-1].get("close"))
         self.portfolio_store.add(t, entry_price, datetime.now().strftime("%Y-%m-%d"), chat_id)
+        unit = "元" if t.isdigit() else "美元"
         self.send_message(
             chat_id,
-            f"⭐ 已加入追蹤 <b>{t}</b>（進場價 {entry_price:.2f} 元，{datetime.now().strftime('%Y-%m-%d')}），"
+            f"⭐ 已加入追蹤 <b>{t}</b>（進場價 {entry_price:.2f} {unit}，{datetime.now().strftime('%Y-%m-%d')}），"
             "盤中每 30 分鐘自動檢查目標/止損，除息前 7 天會通知。",
         )
         return True
 
     def _send_stock_analysis(self, chat_id: Union[int, str], ticker: str):
+        ticker = str(ticker).strip().upper()
         self.send_message(chat_id, f"⏳ 正在準備資料並分析 {ticker}，請稍候...")
         try:
             state = StateManager()
@@ -1694,6 +1697,9 @@ class TelegramBotHandler:
         ticker: str,
         user_id: Optional[Union[int, str]] = None,
     ):
+        ticker = str(ticker).strip().upper()
+        is_tw = ticker.isdigit()
+        unit = "元" if is_tw else "美元 (USD)"
         self.send_message(chat_id, f"🔍 正在查詢 {ticker} 的行情與財務估值...", user_id=user_id)
         state = StateManager()
         stock_data = state.get_stock_data(ticker)
@@ -1726,9 +1732,9 @@ class TelegramBotHandler:
             close_val = latest.get("close")
             if close_val is not None:
                 try:
-                    latest_price_str = f"{float(close_val):,.2f} 元"
+                    latest_price_str = f"{float(close_val):,.2f} {unit}"
                 except (ValueError, TypeError):
-                    latest_price_str = f"{close_val} 元"
+                    latest_price_str = f"{close_val} {unit}"
             date_str = str(latest.get("date", ""))
 
         ranks = state.get_ranks().get("data", [])
@@ -1745,8 +1751,9 @@ class TelegramBotHandler:
         pe_val = fin.get("pe", 0)
         pe_display = f"{pe_val}" if pe_val > 0 else ("N/A (虧損)" if fin.get("is_loss") or fin.get("pb", 0) > 0 else "0.0")
 
+        market_tag = "" if is_tw else " 🇺🇸"
         lines = [
-            f"📊 <b>{html.escape(name)} ({ticker}) 個股行情與財務估值</b>\n",
+            f"📊 <b>{html.escape(name)} ({ticker}){market_tag} 個股行情與財務估值</b>\n",
             f"• <b>最新收盤</b>：<code>{latest_price_str}</code>" + (f" ({date_str})" if date_str else ""),
             f"• <b>建議買入區間</b>：<code>{price_range}</code>",
             f"• <b>GVW 狀態</b>：<code>{status_str}</code>\n",

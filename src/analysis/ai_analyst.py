@@ -660,6 +660,15 @@ def _log_failure(label: str, ticker: str, key: str, exc: Exception) -> None:
     )
 
 
+_US_TICKER_RE = re.compile(r"^[A-Za-z]{1,5}(?:[.-][A-Za-z]{1,2})?$")
+
+
+def is_supported_ticker(ticker: str) -> bool:
+    """Return True for 4-6 digit TW tickers or 1-5 letter US tickers (e.g. AAPL, BRK.B)."""
+    t = str(ticker or "").strip()
+    return (t.isdigit() and 4 <= len(t) <= 6) or bool(_US_TICKER_RE.match(t))
+
+
 def analyze_stock(
     ticker: str,
     state_manager: Optional[StateManager] = None,
@@ -668,15 +677,16 @@ def analyze_stock(
     chain: Optional[List[str]] = None,
     adaptive_backoff: Optional[AdaptiveBackoff] = None,
 ) -> str:
-    """Evaluate one cached Taiwan stock with the owner-defined provider/model chain.
+    """Evaluate one cached TW or US stock with the owner-defined provider/model chain.
 
     ``provider/model`` entries are tried in order; if one fails (429, 5xx, timeout,
     invalid response, ...) the next entry with a configured key is tried. This function
     never places orders. ``api_key``/``model`` override the OpenAI entries only.
     """
     breaker = adaptive_backoff or GLOBAL_ADAPTIVE_BACKOFF
-    if not ticker.isdigit() or not 4 <= len(ticker) <= 6:
-        raise ValueError("請輸入 4 至 6 位數的台股代碼。")
+    ticker = str(ticker or "").strip().upper()
+    if not is_supported_ticker(ticker):
+        raise ValueError("請輸入 4 至 6 位數的台股代碼或有效美股代碼（如 AAPL）。")
 
     pref_store = AIProviderPreferenceStore()
     local_base_url = pref_store.get_local_base_url() or LOCAL_AI_BASE_URL

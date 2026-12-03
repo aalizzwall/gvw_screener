@@ -459,7 +459,9 @@ class TestBotAndScheduler(unittest.TestCase):
         self.assertEqual(provider_store.get_chain(), ["openai/gpt-4o-mini", "openai/gpt-4o"])
         self.assertIn("不支援 model", bot.send_message.call_args.args[1])
 
-        bot.handle_command(10, "/ai_models", "/ai_models", user_id=10)
+        with patch("src.analysis.model_prober.probe_available_models", return_value=(False, [], "mocked")), \
+             patch("gvw_bot.bot_handler._provider_key", return_value=""):
+            bot.handle_command(10, "/ai_models", "/ai_models", user_id=10)
         self.assertIn("gemma/gemma-3-27b-it", bot.send_message.call_args.args[1])
 
         bot.handle_command(10, "/ai_status", "/ai_status", user_id=10)
@@ -832,17 +834,31 @@ class TestBotAndScheduler(unittest.TestCase):
             self.assertEqual(sub_targets, {"100", "200"})
 
     def test_plain_ticker_triggers_stock_lookup_for_regular_user(self):
-        bot = TelegramBotHandler(token="test-token", owner_user_id="10")
+        bot = TelegramBotHandler(token="test-token", owner_user_id="10", ai_access_store=self.ai_store)
         bot.send_message = Mock()
+        bot._send_trade_chart = Mock()
 
-        bot.handle_command(123, "2330", "2330", user_id=123, chat_type="private")
+        fake_stock = {
+            "ticker": "2330",
+            "name": "台積電",
+            "basic_info": {"name": "台積電", "pe": 20.0, "pb": 5.0, "yield": 1.8, "roe": 25.0},
+            "financials": {"income_statement": {"net_income": 100}, "balance_sheet": {"total_equity": 100}},
+            "prices": [{"date": "2026-12-01", "close": 1000.0}],
+        }
+        fake_state = Mock()
+        fake_state.get_stock_data.return_value = fake_stock
+        fake_state.get_ranks.return_value = {"data": []}
+
+        with patch("gvw_bot.bot_handler.StateManager", return_value=fake_state), \
+             patch("gvw_bot.bot_handler.get_suggested_price", return_value="950.0 ~ 1020.0"):
+            bot.handle_command(123, "2330", "2330", user_id=123, chat_type="private")
 
         calls = [c.args[1] for c in bot.send_message.call_args_list]
         self.assertTrue(any("正在查詢 2330" in c for c in calls))
         self.assertTrue(any("個股行情與財務估值" in c for c in calls))
 
     def test_regular_user_can_use_callback_query_to_request_ai(self):
-        bot = TelegramBotHandler(token="test-token", owner_user_id="10")
+        bot = TelegramBotHandler(token="test-token", owner_user_id="10", ai_access_store=self.ai_store)
         bot._answer_callback_query = Mock()
         bot.send_message = Mock()
 
@@ -1233,6 +1249,48 @@ class TestBotAndScheduler(unittest.TestCase):
         self.assertEqual(len(captured_paths), 1)
         self.assertFalse(os.path.exists(captured_paths[0]))
         self.assertFalse(os.path.exists(os.path.dirname(captured_paths[0])))
+
+    def test_us_stock_lookup_and_analyze_commands(self):
+        from src.analysis.ai_analyst import is_supported_ticker
+
+        self.assertTrue(is_supported_ticker("AAPL"))
+        self.assertTrue(is_supported_ticker("BRK.B"))
+        self.assertTrue(is_supported_ticker("2330"))
+        self.assertFalse(is_supported_ticker("123"))
+        self.assertFalse(is_supported_ticker("TOOLONGTICKER"))
+
+        self.ai_store.request(123, 123)
+        self.ai_store.decide(123, approved=True)
+        bot = TelegramBotHandler(token="test-token", ai_access_store=self.ai_store)
+        bot.send_message = Mock()
+        bot._send_trade_chart = Mock()
+
+        fake_stock = {
+            "ticker": "AAPL",
+            "name": "Apple Inc.",
+            "basic_info": {"name": "Apple Inc.", "pe": 30.0, "pb": 40.0, "yield": 0.5, "roe": 140.0},
+            "financials": {"income_statement": {"net_income": 100}, "balance_sheet": {"total_equity": 100}},
+            "prices": [{"date": "2026-12-01", "close": 230.5}],
+        }
+        fake_state = Mock()
+        fake_state.get_stock_data.return_value = fake_stock
+        fake_state.get_ranks.return_value = {"data": []}
+
+        with patch("gvw_bot.bot_handler.StateManager", return_value=fake_state), \
+             patch("gvw_bot.bot_handler.get_suggested_price", return_value="220.0 ~ 235.0"):
+            bot.handle_command(123, "AAPL", "AAPL", user_id=123)
+
+        sent_msgs = [call.args[1] for call in bot.send_message.call_args_list]
+        self.assertTrue(any("Apple Inc. (AAPL) 🇺🇸" in m and "230.50 美元 (USD)" in m for m in sent_msgs), sent_msgs)
+
+        bot.send_message.reset_mock()
+        with patch("gvw_bot.bot_handler.StateManager", return_value=fake_state), \
+             patch("gvw_bot.bot_handler.analyze_stock", return_value="美股多空分析") as mock_analyze:
+            bot.handle_command(123, "/analyze", "/analyze aapl", user_id=123)
+
+        mock_analyze.assert_called_once_with("AAPL")
+        self.assertIn("AAPL 個股 AI 評估", bot.send_message.call_args_list[-1].args[1])
+
 
 if __name__ == "__main__":
     unittest.main()

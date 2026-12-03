@@ -69,21 +69,26 @@ def configure_logging():
 configure_logging()
 logger = logging.getLogger("gvw.bot.main")
 
-_instance_lock = None
+_lock_state = {"fd": None}
+LOCK_DIR = os.path.join(parent_dir, "logs")
 
 
 def acquire_instance_lock() -> bool:
     """Refuse to start a second bot: two pollers on one token reply to every message twice."""
-    global _instance_lock
-    os.makedirs(LOGS_DIR, exist_ok=True)
-    _instance_lock = open(os.path.join(LOGS_DIR, "bot.lock"), "w")
+    # Anchor lock to the repo root rather than LOGS_DIR (which follows cwd) so
+    # different WorkingDirectory settings still contend on the same lock file.
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    lock_path = os.path.join(LOCK_DIR, "bot.lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_WRONLY, 0o600)
     try:
-        fcntl.flock(_instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
+        os.close(fd)
         logger.error("Another gvw_bot process already holds the lock - refusing to start a second instance.")
         return False
-    _instance_lock.write(str(os.getpid()))
-    _instance_lock.flush()
+    os.ftruncate(fd, 0)
+    os.write(fd, str(os.getpid()).encode("ascii"))
+    _lock_state["fd"] = fd
     return True
 
 

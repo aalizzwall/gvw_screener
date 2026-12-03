@@ -272,6 +272,122 @@ class FinMindAdapter(DataProvider):
             info["yield"] = latest_per.get("dividend_yield", 0.0)
         return info
 
+    def fetch_buffett_history(self, ticker: str, years: int = 5) -> Dict[str, Any]:
+        """
+        Fetch multi-year financial statements, balance sheet items, and dividend
+        history required for Buffett/Reinvestment table (盈再表) calculations.
+        """
+        self.logger.info("Fetching %d-year Buffett history from FinMind for %s", years, ticker)
+        start_year = datetime.now().year - years - 1
+        start_date = f"{start_year}-01-01"
+
+        fs_raw = self._get_dataset("TaiwanStockFinancialStatements", ticker, start_date=start_date)
+        bs_raw = self._get_dataset("TaiwanStockBalanceSheet", ticker, start_date=start_date)
+        div_raw = self._get_dataset("TaiwanStockDividend", ticker, start_date=start_date)
+
+        # Group financial statements by date (YYYY-MM-DD)
+        fs_by_date: Dict[str, Dict[str, float]] = {}
+        for row in fs_raw:
+            d = str(row.get("date", ""))[:10]
+            t = row.get("type")
+            if d and t:
+                fs_by_date.setdefault(d, {})[t] = float(row.get("value") or 0.0)
+
+        # Group balance sheet by date (YYYY-MM-DD)
+        bs_by_date: Dict[str, Dict[str, float]] = {}
+        for row in bs_raw:
+            d = str(row.get("date", ""))[:10]
+            t = row.get("type")
+            if d and t:
+                bs_by_date.setdefault(d, {})[t] = float(row.get("value") or 0.0)
+
+        lt_inv_keys = (
+            "InvestmentAccountedForUsingEquityMethod",
+            "FinancialAssetsAtFairvalueThroughOtherComprehensiveIncomeNonCurrent",
+            "NonCurrentFinancialAssetsAtFairvalueThroughProfitOrLoss",
+            "FinancialAssetsAtAmortizedCostNonCurrent",
+        )
+
+        # Build annual summaries (sum quarterly income statement per year; take year-end or latest BS)
+        fs_by_year: Dict[int, Dict[str, float]] = {}
+        fs_quarters_by_year: Dict[int, List[str]] = {}
+        for d, metrics in sorted(fs_by_date.items()):
+            yr = int(d[:4])
+            fs_quarters_by_year.setdefault(yr, []).append(d)
+            acc = fs_by_year.setdefault(yr, {"revenue": 0.0, "net_income": 0.0, "eps": 0.0})
+            acc["revenue"] += metrics.get("Revenue", 0.0)
+            acc["net_income"] += metrics.get(
+                "IncomeAfterTaxes",
+                metrics.get("TotalConsolidatedProfitForThePeriod", 0.0),
+            )
+            acc["eps"] += metrics.get("EPS", 0.0)
+
+        bs_by_year: Dict[int, Dict[str, Any]] = {}
+        for d, metrics in sorted(bs_by_date.items()):
+            yr = int(d[:4])
+            equity = metrics.get("EquityAttributableToOwnersOfParent") or metrics.get("Equity", 0.0)
+            fixed_assets = metrics.get("PropertyPlantAndEquipment", 0.0)
+            long_term_investments = sum(metrics.get(k, 0.0) for k in lt_inv_keys)
+            ordinary_share = metrics.get("OrdinaryShare") or metrics.get("CapitalStock", 0.0)
+            bs_by_year[yr] = {
+                "date": d,
+                "equity": equity,
+                "fixed_assets": fixed_assets,
+                "long_term_investments": long_term_investments,
+                "ordinary_share": ordinary_share,
+            }
+
+        # Group dividends by calendar year of announcement/ex-date
+        div_by_year: Dict[int, Dict[str, float]] = {}
+        for row in div_raw:
+            d = str(row.get("date", ""))[:10]
+            if len(d) < 4:
+                continue
+            yr = int(d[:4])
+            acc = div_by_year.setdefault(yr, {"cash_dividend": 0.0, "stock_dividend": 0.0})
+            acc["cash_dividend"] += float(row.get("CashEarningsDistribution") or 0.0) + float(
+                row.get("CashStatutorySurplus") or 0.0
+            )
+            acc["stock_dividend"] += float(row.get("StockEarningsDistribution") or 0.0) + float(
+                row.get("StockStatutorySurplus") or 0.0
+            )
+
+        all_years = sorted(set(fs_by_year) | set(bs_by_year))
+        annual_records: List[Dict[str, Any]] = []
+        for yr in all_years:
+            fs_item = fs_by_year.get(yr, {})
+            bs_item = bs_by_year.get(yr, {})
+            div_item = div_by_year.get(yr, {})
+            equity = bs_item.get("equity", 0.0)
+            net_income = fs_item.get("net_income", 0.0)
+            quarters = fs_quarters_by_year.get(yr, [])
+            is_full_year = len(quarters) == 4
+            roe = (net_income / equity) if (is_full_year and equity > 0) else None
+            annual_records.append({
+                "year": yr,
+                "quarters_count": len(quarters),
+                "is_full_year": is_full_year,
+                "latest_bs_date": bs_item.get("date"),
+                "revenue": fs_item.get("revenue", 0.0),
+                "net_income": net_income,
+                "eps": round(fs_item.get("eps", 0.0), 4),
+                "equity": equity,
+                "fixed_assets": bs_item.get("fixed_assets", 0.0),
+                "long_term_investments": bs_item.get("long_term_investments", 0.0),
+                "ordinary_share": bs_item.get("ordinary_share", 0.0),
+                "roe": round(roe, 6) if roe is not None else None,
+                "cash_dividend": round(div_item.get("cash_dividend", 0.0), 4),
+                "stock_dividend": round(div_item.get("stock_dividend", 0.0), 4),
+            })
+
+        return {
+            "ticker": ticker,
+            "source": "finmind",
+            "years_requested": years,
+            "annual_history": annual_records,
+            "updated_at": datetime.now().isoformat(),
+        }
+
     def fetch_price_history(self, ticker: str, days: int = 365) -> List[Dict[str, Any]]:
         start_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
         raw_prices = self._get_dataset("TaiwanStockPrice", ticker, start_date=start_date)
