@@ -1010,6 +1010,21 @@ class TelegramBotHandler:
                 )
                 return
 
+            # 2. Switch back to main and discard any uncommitted local changes to tracked files
+            checkout_res = subprocess.run(
+                ["git", "checkout", "-f", "main"],
+                capture_output=True,
+                text=True,
+                timeout=45,
+                cwd=parent_dir,
+            )
+            if checkout_res.returncode != 0:
+                self.send_message(
+                    chat_id,
+                    f"❌ 切換至 main 分支失敗：\n<code>{html.escape(checkout_res.stderr.strip())}</code>",
+                )
+                return
+
             local_rev = subprocess.check_output(
                 ["git", "rev-parse", "HEAD"],
                 text=True,
@@ -1037,17 +1052,17 @@ class TelegramBotHandler:
                 cwd=parent_dir,
             ).strip()
 
-            pull_res = subprocess.run(
-                ["git", "pull", "origin", "main"],
+            reset_res = subprocess.run(
+                ["git", "reset", "--hard", "origin/main"],
                 capture_output=True,
                 text=True,
                 timeout=45,
                 cwd=parent_dir,
             )
-            if pull_res.returncode != 0:
+            if reset_res.returncode != 0:
                 self.send_message(
                     chat_id,
-                    f"❌ Git pull 失敗：\n<code>{html.escape(pull_res.stderr.strip())}</code>",
+                    f"❌ Git 同步 origin/main 失敗：\n<code>{html.escape(reset_res.stderr.strip())}</code>",
                 )
                 return
 

@@ -592,6 +592,10 @@ class TestBotAndScheduler(unittest.TestCase):
         calls = [c.args[1] for c in bot.send_message.call_args_list]
         self.assertTrue(any("系統代碼更新成功" in c for c in calls))
         self.assertTrue(any("正在重啟" in c for c in calls))
+        git_cmds = [c.args[0] for c in mock_run.call_args_list]
+        self.assertIn(["git", "fetch", "origin", "main"], git_cmds)
+        self.assertIn(["git", "checkout", "-f", "main"], git_cmds)
+        self.assertIn(["git", "reset", "--hard", "origin/main"], git_cmds)
         mock_popen.assert_called_once_with(["systemctl", "--user", "restart", "gvw"])
         self.assertFalse(bot._updating)
 
