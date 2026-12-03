@@ -105,12 +105,12 @@ class Orchestrator:
         health = (health_status or self.state.get_health_status()).get(ticker, {})
 
         if not force and health.get('status') == 'dead':
-            logger.info("⏭️  Skipping dead ticker %s; use force to retry.", ticker)
+            logger.info("⏭️  Skipping dead ticker; use force to retry.")
             return "SKIP"
 
         retry_after = health.get("retry_after")
         if not force and retry_after and self._parse_timestamp(retry_after) > datetime.now():
-            logger.info("⏭️  Skipping %s until provider retry time %s.", ticker, retry_after)
+            logger.info("⏭️  Skipping ticker until provider retry time %s.", retry_after)
             return "SKIP"
 
         ttl_hours = TTL_HIGH_SCORE if score > 0.9 else (TTL_MID_SCORE if score > 0.6 else TTL_LOW_SCORE)
@@ -123,10 +123,10 @@ class Orchestrator:
         )
 
         if not financials_due and not prices_due:
-            logger.info(f"⏱️  {ticker}: TTL not expired.")
+            logger.info("⏱️  Ticker TTL not expired.")
             return "SKIP"
 
-        logger.info(f"[TRACK] Fetching data for {ticker} ({name})...")
+        logger.info("[TRACK] Fetching stock data...")
         new_data = self.factory.fetch_all_data(ticker) if financials_due else None
         yahoo_not_found = False
         if prices_due:
