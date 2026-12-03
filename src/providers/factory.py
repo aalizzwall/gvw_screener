@@ -64,7 +64,7 @@ class DataProviderFactory:
                 if val.get("is_loss"):
                     basic_info["is_loss"] = True
         except Exception as exc:
-            logger.debug("Failed to enrich valuation for %s (%s)", ticker, type(exc).__name__)
+            logger.debug("Failed to enrich valuation (%s)", type(exc).__name__)
 
     def fetch_universe(self) -> Dict[str, str]:
         sources = (
@@ -168,7 +168,7 @@ class DataProviderFactory:
                     return data
                 logger.warning("[FACTORY] %s returned no usable stock data for %s", name, ticker)
             except Exception as e:
-                logger.warning("[FACTORY] %s failed for %s (%s)", name, ticker, type(e).__name__)
+                logger.warning("[FACTORY] %s failed (%s)", name, type(e).__name__)
 
         return None
 
@@ -197,7 +197,7 @@ class DataProviderFactory:
                 yahoo_not_found = e
                 logger.warning("[FACTORY] Yahoo confirmed missing market symbols for %s", ticker)
             except Exception as e:
-                logger.warning("[FACTORY] %s price history failed for %s (%s)", name, ticker, type(e).__name__)
+                logger.warning("[FACTORY] %s price history failed (%s)", name, type(e).__name__)
 
         if yahoo_not_found:
             raise yahoo_not_found

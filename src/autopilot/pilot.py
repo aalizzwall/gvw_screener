@@ -22,7 +22,6 @@ from src.autopilot.ledger import RecommendationLedger
 from src.config import DATA_DIR, TELEGRAM_OWNER_USER_ID
 from src.reporting.telegram_notifier import send_telegram_message
 from src.state.feedback_queue import FeedbackQueueStore
-from src.utils.logger import redact_sensitive_text
 
 logger = logging.getLogger("gvw.autopilot")
 
@@ -65,7 +64,7 @@ class AutoPilot:
         return self._notify(text, **kwargs)
 
     def _record(self, line: str) -> None:
-        logger.info("[autopilot] %s", redact_sensitive_text(line))
+        logger.info("[autopilot] %s", line)
         self.events.append(line)
 
     # ---------- issue detection ----------
@@ -351,7 +350,7 @@ class AutoPilot:
                     if eval_reason:
                         resolution += f"（評估：{eval_reason}）"
                     self.feedback_store.mark_resolved(rep_id, "auto_fixed", resolution)
-                    self._record(f"問題回報 #{rep_id} 自動修復：已自動重新強制採集 {ticker} 行情與財務估值資料")
+                    self._record(f"問題回報 #{rep_id} 自動修復：已自動重新強制採集個股行情與財務估值資料")
                     self._notify_reporter(rep, f"✅ 您的問題回報 #{rep_id} 已自動修復：{resolution}")
                     summary_lines.append(f"• <b>回報 #{rep_id} ({ticker})</b>：🛠️ 可直接修復 ➔ {resolution}")
                     processed.append({"id": rep_id, "action": "auto_fixed", "detail": resolution})
@@ -371,7 +370,7 @@ class AutoPilot:
                     if eval_reason:
                         resolution += f"（評估：{eval_reason}）"
                     self.feedback_store.mark_resolved(rep_id, "auto_fixed", resolution)
-                    self._record(f"問題回報 #{rep_id} 自動修復：已自動重新強制採集 {ticker} 行情與財務估值資料")
+                    self._record(f"問題回報 #{rep_id} 自動修復：已執行 AI 備援鏈路健康檢查與狀態重整")
                     self._notify_reporter(rep, f"✅ 您的問題回報 #{rep_id} 已自動修復：{resolution}")
                     summary_lines.append(f"• <b>回報 #{rep_id}</b>：🛠️ 可直接修復 ➔ {resolution}")
                     processed.append({"id": rep_id, "action": "auto_fixed", "detail": resolution})
@@ -423,7 +422,7 @@ class AutoPilot:
                 logger.warning("Failed to open GitHub issue for feedback #%s: %s", rep_id, exc)
                 resolution = f"評估需開立 Issue（待 GitHub 連線恢復）：{issue_title}"
                 self.feedback_store.mark_resolved(rep_id, "escalated_local", resolution)
-                self._record(f"問題回報 #{rep_id}：{resolution}")
+                self._record(f"問題回報 #{rep_id}：評估需開立 Issue（待 GitHub 連線恢復）")
                 summary_lines.append(f"• <b>回報 #{rep_id}</b>：⚠️ {resolution}")
                 processed.append({"id": rep_id, "action": "escalated_local", "detail": resolution})
 

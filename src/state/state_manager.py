@@ -44,7 +44,7 @@ class StateManager:
                 with open(path, 'r', encoding='utf-8') as f:
                     return json.load(f)
             except Exception as e:
-                logger.error("Error loading %s (%s)", os.path.basename(path), type(e).__name__)
+                logger.error("Error loading JSON state (%s)", type(e).__name__)
         return default
 
     def _save_json(self, path: str, data: Any):
@@ -55,7 +55,7 @@ class StateManager:
             with open(path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
         except Exception as e:
-            logger.error("Error saving %s (%s)", os.path.basename(path), type(e).__name__)
+            logger.error("Error saving JSON state (%s)", type(e).__name__)
 
     def get_stock_data(self, ticker: str) -> Dict[str, Any]:
         path = os.path.join(self.data_dir, f"{ticker}.json")
