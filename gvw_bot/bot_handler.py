@@ -1274,15 +1274,6 @@ class TelegramBotHandler:
             return str(doc["file_id"]), raw_name, "file"
         return None
 
-    @staticmethod
-    def _extract_image_file_id(message: Dict[str, Any]) -> Optional[Tuple[str, str]]:
-        """Backward-compatible helper returning (file_id, ext) for image messages."""
-        info = TelegramBotHandler._extract_media_file_info(message)
-        if info and info[2] == "image":
-            _, ext = os.path.splitext(info[1])
-            return info[0], (ext or ".jpg")
-        return None
-
     def _download_telegram_file(
         self,
         file_id: str,
@@ -1369,27 +1360,6 @@ class TelegramBotHandler:
             daemon=True,
             name=f"GVWMaintenanceMediaThread-{chat_id}",
         ).start()
-
-    def handle_image_message(
-        self,
-        chat_id: Union[int, str],
-        caption: str,
-        file_id: str,
-        ext: str = ".jpg",
-        user_id: Optional[Union[int, str]] = None,
-        chat_type: str = "private",
-    ):
-        """Backward-compatible wrapper for image messages."""
-        safe_ext = ext if ext.startswith(".") else f".{ext}"
-        self.handle_media_message(
-            chat_id=chat_id,
-            caption=caption,
-            file_id=file_id,
-            filename=f"image{safe_ext}",
-            media_kind="image",
-            user_id=user_id,
-            chat_type=chat_type,
-        )
 
     @staticmethod
     def _parse_user_id_set(raw_ids: Optional[Union[str, Iterable[Union[int, str]]]]) -> Set[str]:
