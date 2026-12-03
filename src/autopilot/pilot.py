@@ -22,6 +22,7 @@ from src.autopilot.ledger import RecommendationLedger
 from src.config import DATA_DIR, TELEGRAM_OWNER_USER_ID
 from src.reporting.telegram_notifier import send_telegram_message
 from src.state.feedback_queue import FeedbackQueueStore
+from src.utils.logger import redact_sensitive_text
 
 logger = logging.getLogger("gvw.autopilot")
 
@@ -56,7 +57,7 @@ class AutoPilot:
     # ---------- notification ----------
     def notify_owner(self, text: str, reply_markup: Optional[dict] = None) -> bool:
         if not TELEGRAM_OWNER_USER_ID:
-            logger.info(f"[autopilot] (no owner configured) {text}")
+            logger.info("[autopilot] (no owner configured) %s", redact_sensitive_text(text))
             return False
         kwargs = {"chat_id": TELEGRAM_OWNER_USER_ID}
         if reply_markup:
@@ -64,7 +65,7 @@ class AutoPilot:
         return self._notify(text, **kwargs)
 
     def _record(self, line: str) -> None:
-        logger.info(f"[autopilot] {line}")
+        logger.info("[autopilot] %s", redact_sensitive_text(line))
         self.events.append(line)
 
     # ---------- issue detection ----------
@@ -220,9 +221,14 @@ class AutoPilot:
                                 "ai_failover",
                                 "open_issue",
                             ):
+                                raw_ticker = str(parsed.get("ticker") or rep.get("ticker") or "").strip().upper()
+                                clean_ticker = raw_ticker if re.fullmatch(r"[A-Za-z0-9._-]{1,16}", raw_ticker) else ""
+                                if clean_ticker:
+                                    universe = self.state.get_universe() or {}
+                                    clean_ticker = next((k for k in universe if k == clean_ticker), clean_ticker)
                                 return {
                                     "decision": str(parsed["decision"]),
-                                    "ticker": str(parsed.get("ticker") or rep.get("ticker") or "").strip(),
+                                    "ticker": clean_ticker,
                                     "reason": str(parsed.get("reason") or "").strip(),
                                 }
                     except Exception:

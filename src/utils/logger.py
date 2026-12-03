@@ -1,21 +1,25 @@
 import logging
 import re
-from logging.handlers import RotatingFileHandler
-from src.config import LOGS_DIR
+
+_REDACTION_PATTERNS = (
+    (re.compile(r"(https://api\.telegram\.org/bot)\d+:[A-Za-z0-9_-]+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/-]+"), r"\1[REDACTED]"),
+    (re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]+"), "[REDACTED]"),
+    (re.compile(r"(?i)(token|key|password|passwd|secret)\s*[:=]\s*['\"]?[A-Za-z0-9_.-]+['\"]?"), r"\1=[REDACTED]"),
+)
+
+
+def redact_sensitive_text(value: object) -> str:
+    """Redact known secret/token patterns before writing text to logs."""
+    message = str(value)
+    for pattern, replacement in _REDACTION_PATTERNS:
+        message = pattern.sub(replacement, message)
+    return message
+
 
 class CredentialRedactionFilter(logging.Filter):
-    _patterns = (
-        (re.compile(r"(https://api\.telegram\.org/bot)\d+:[A-Za-z0-9_-]+"), r"\1[REDACTED]"),
-        (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/-]+"), r"\1[REDACTED]"),
-        (re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]+"), "[REDACTED]"),
-        (re.compile(r"(?i)(token|key|password|passwd|secret)\s*[:=]\s*['\"]?[A-Za-z0-9_.-]+['\"]?"), r"\1=[REDACTED]"),
-    )
-
     def filter(self, record):
-        message = record.getMessage()
-        for pattern, replacement in self._patterns:
-            message = pattern.sub(replacement, message)
-        record.msg = message
+        record.msg = redact_sensitive_text(record.getMessage())
         record.args = ()
         return True
 

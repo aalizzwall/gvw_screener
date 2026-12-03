@@ -159,6 +159,7 @@ class GitHubAuditor:
             if res.returncode == 0 and res.stdout.strip():
                 return res.stdout.strip().splitlines()[0]
         except Exception:
+            # hermes CLI may not be installed in all environments; fall back to undetected
             pass
         return "未偵測"
 

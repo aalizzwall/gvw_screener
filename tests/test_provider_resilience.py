@@ -670,7 +670,7 @@ class ProviderResilienceTests(unittest.TestCase):
 
     def test_yahoo_429_backs_off_exponentially_before_next_symbol(self):
         limited = unittest.mock.Mock(status_code=429)
-        found = unittest.mock.Mock(status_code=200, json=lambda: _rate_limit_chart())
+        found = unittest.mock.Mock(status_code=200, json=_rate_limit_chart)
         found.raise_for_status.return_value = None
         adapter = YahooAdapter()
         sleeps = []
@@ -797,7 +797,7 @@ class AdaptiveCollectionCycleTests(unittest.TestCase):
         factory = FakeFactory(None, [])
         orchestrator = self._make_orchestrator(state, factory)
 
-        stats = orchestrator.run_collection_cycle(batch_ratio=0.1)
+        orchestrator.run_collection_cycle(batch_ratio=0.1)
 
         self.assertEqual(factory.stock_calls, 10)
 
@@ -808,7 +808,7 @@ class AdaptiveCollectionCycleTests(unittest.TestCase):
         factory = FakeFactory(None, [])
         orchestrator = self._make_orchestrator(state, factory)
 
-        stats = orchestrator.run_collection_cycle(batch_ratio=0.5)
+        orchestrator.run_collection_cycle(batch_ratio=0.5)
 
         self.assertEqual(factory.stock_calls, 2)
 
@@ -816,7 +816,7 @@ class AdaptiveCollectionCycleTests(unittest.TestCase):
 class AdaptiveBackoffWiringTests(unittest.TestCase):
     def test_yahoo_429_uses_jittered_exponential_backoff_then_recovers(self):
         limited = unittest.mock.Mock(status_code=429)
-        found = unittest.mock.Mock(status_code=200, json=lambda: _rate_limit_chart())
+        found = unittest.mock.Mock(status_code=200, json=_rate_limit_chart)
         found.raise_for_status.return_value = None
         adapter = YahooAdapter(adaptive_backoff=AdaptiveBackoff())
         sleeps = []
@@ -863,7 +863,7 @@ class AdaptiveBackoffWiringTests(unittest.TestCase):
 
         with patch("src.providers.finmind_adapter.requests.get", return_value=limited), \
              patch("src.providers.finmind_adapter.time.sleep", side_effect=sleeps.append):
-            result = adapter.fetch_stock_data("2330")
+            adapter.fetch_stock_data("2330")
 
         self.assertTrue(adapter.adaptive_backoff.is_on_cooldown())
         self.assertTrue(sleeps)
@@ -896,14 +896,19 @@ class SingleInstanceLockTests(unittest.TestCase):
     def test_second_process_cannot_take_the_lock(self):
         import gvw_bot.main as bot_main
 
-        with tempfile.TemporaryDirectory() as tmp_dir, patch.object(bot_main, "LOGS_DIR", tmp_dir):
+        with tempfile.TemporaryDirectory() as tmp_dir, patch.object(bot_main, "LOCK_DIR", tmp_dir):
             self.assertTrue(bot_main.acquire_instance_lock())
             other = subprocess.run(
-                [sys.executable, "-c",
-                 "import fcntl, sys; "
-                 "fh = open(sys.argv[1], 'w'); "
-                 "sys.exit(0 if fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB) is None else 1)",
-                os.path.join(tmp_dir, "bot.lock")],
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import fcntl, sys; "
+                        "fh = open(sys.argv[1], 'w'); "
+                        "sys.exit(0 if fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB) is None else 1)"
+                    ),
+                    os.path.join(tmp_dir, "bot.lock"),
+                ],
             )
             self.assertEqual(other.returncode, 1)
 

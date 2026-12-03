@@ -7,6 +7,7 @@ from src.providers.finmind_adapter import FinMindAdapter
 from src.providers.yahoo_adapter import TickerNotFoundError, YahooAdapter
 from src.providers.valuation_service import ValuationService, get_valuation_service
 from src.providers.resilience import AdaptiveBackoff
+from src.utils.logger import redact_sensitive_text
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ class DataProviderFactory:
                 if val.get("is_loss"):
                     basic_info["is_loss"] = True
         except Exception as exc:
-            logger.debug("Failed to enrich valuation for %s: %s", ticker, exc)
+            logger.debug("Failed to enrich valuation for %s: %s", ticker, redact_sensitive_text(exc))
 
     def fetch_universe(self) -> Dict[str, str]:
         sources = (
@@ -168,7 +169,7 @@ class DataProviderFactory:
                     return data
                 logger.warning("[FACTORY] %s returned no usable stock data for %s", name, ticker)
             except Exception as e:
-                logger.warning("[FACTORY] %s failed for %s: %s", name, ticker, e)
+                logger.warning("[FACTORY] %s failed for %s: %s", name, ticker, redact_sensitive_text(e))
 
         return None
 
@@ -197,7 +198,7 @@ class DataProviderFactory:
                 yahoo_not_found = e
                 logger.warning("[FACTORY] Yahoo confirmed missing market symbols for %s", ticker)
             except Exception as e:
-                logger.warning("[FACTORY] %s price history failed for %s: %s", name, ticker, e)
+                logger.warning("[FACTORY] %s price history failed for %s: %s", name, ticker, redact_sensitive_text(e))
 
         if yahoo_not_found:
             raise yahoo_not_found

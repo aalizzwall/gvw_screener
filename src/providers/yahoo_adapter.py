@@ -12,16 +12,15 @@ from src.interfaces.data_provider import DataProvider
 from src.providers.resilience import AdaptiveBackoff, compute_backoff_seconds
 
 YAHOO_MIN_REQUEST_INTERVAL = 0.5
-_last_request_ts = 0.0
+_throttle_state = {"last_request_ts": 0.0}
 
 
 def _throttle():
     """ponytail: global throttle, per-session state if throughput matters."""
-    global _last_request_ts
-    wait = YAHOO_MIN_REQUEST_INTERVAL - (time.monotonic() - _last_request_ts)
+    wait = YAHOO_MIN_REQUEST_INTERVAL - (time.monotonic() - _throttle_state["last_request_ts"])
     if wait > 0:
         time.sleep(wait)
-    _last_request_ts = time.monotonic()
+    _throttle_state["last_request_ts"] = time.monotonic()
 
 
 class TickerNotFoundError(Exception):

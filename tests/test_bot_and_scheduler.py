@@ -459,7 +459,9 @@ class TestBotAndScheduler(unittest.TestCase):
         self.assertEqual(provider_store.get_chain(), ["openai/gpt-4o-mini", "openai/gpt-4o"])
         self.assertIn("不支援 model", bot.send_message.call_args.args[1])
 
-        bot.handle_command(10, "/ai_models", "/ai_models", user_id=10)
+        with patch("src.analysis.model_prober.probe_available_models", return_value=(False, [], "mocked")), \
+             patch("gvw_bot.bot_handler._provider_key", return_value=""):
+            bot.handle_command(10, "/ai_models", "/ai_models", user_id=10)
         self.assertIn("gemma/gemma-3-27b-it", bot.send_message.call_args.args[1])
 
         bot.handle_command(10, "/ai_status", "/ai_status", user_id=10)
@@ -832,17 +834,31 @@ class TestBotAndScheduler(unittest.TestCase):
             self.assertEqual(sub_targets, {"100", "200"})
 
     def test_plain_ticker_triggers_stock_lookup_for_regular_user(self):
-        bot = TelegramBotHandler(token="test-token", owner_user_id="10")
+        bot = TelegramBotHandler(token="test-token", owner_user_id="10", ai_access_store=self.ai_store)
         bot.send_message = Mock()
+        bot._send_trade_chart = Mock()
 
-        bot.handle_command(123, "2330", "2330", user_id=123, chat_type="private")
+        fake_stock = {
+            "ticker": "2330",
+            "name": "台積電",
+            "basic_info": {"name": "台積電", "pe": 20.0, "pb": 5.0, "yield": 1.8, "roe": 25.0},
+            "financials": {"income_statement": {"net_income": 100}, "balance_sheet": {"total_equity": 100}},
+            "prices": [{"date": "2026-12-01", "close": 1000.0}],
+        }
+        fake_state = Mock()
+        fake_state.get_stock_data.return_value = fake_stock
+        fake_state.get_ranks.return_value = {"data": []}
+
+        with patch("gvw_bot.bot_handler.StateManager", return_value=fake_state), \
+             patch("gvw_bot.bot_handler.get_suggested_price", return_value="950.0 ~ 1020.0"):
+            bot.handle_command(123, "2330", "2330", user_id=123, chat_type="private")
 
         calls = [c.args[1] for c in bot.send_message.call_args_list]
         self.assertTrue(any("正在查詢 2330" in c for c in calls))
         self.assertTrue(any("個股行情與財務估值" in c for c in calls))
 
     def test_regular_user_can_use_callback_query_to_request_ai(self):
-        bot = TelegramBotHandler(token="test-token", owner_user_id="10")
+        bot = TelegramBotHandler(token="test-token", owner_user_id="10", ai_access_store=self.ai_store)
         bot._answer_callback_query = Mock()
         bot.send_message = Mock()
 
