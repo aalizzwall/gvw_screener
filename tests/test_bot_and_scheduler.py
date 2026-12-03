@@ -577,7 +577,8 @@ class TestBotAndScheduler(unittest.TestCase):
              patch("gvw_bot.bot_handler.subprocess.check_output") as mock_check_output, \
              patch("gvw_bot.bot_handler.subprocess.Popen") as mock_popen, \
              patch("gvw_bot.bot_handler.time.sleep"), \
-             patch("gvw_bot.bot_handler.os.path.exists", return_value=False):
+             patch("gvw_bot.bot_handler.os.path.exists", return_value=False), \
+             patch.object(bot, "_resolve_systemd_service_name", return_value="gvw"):
             mock_run.return_value = Mock(returncode=0, stderr="")
             mock_check_output.side_effect = [
                 "1111111oldrev",  # local_rev
@@ -591,7 +592,7 @@ class TestBotAndScheduler(unittest.TestCase):
         calls = [c.args[1] for c in bot.send_message.call_args_list]
         self.assertTrue(any("系統代碼更新成功" in c for c in calls))
         self.assertTrue(any("正在重啟" in c for c in calls))
-        mock_popen.assert_called_once_with(["systemctl", "--user", "restart", "gvw_bot"])
+        mock_popen.assert_called_once_with(["systemctl", "--user", "restart", "gvw"])
         self.assertFalse(bot._updating)
 
     def test_owner_update_handles_missing_pip_gracefully_and_still_restarts(self):
@@ -607,7 +608,8 @@ class TestBotAndScheduler(unittest.TestCase):
              patch("gvw_bot.bot_handler.subprocess.check_output") as mock_check_output, \
              patch("gvw_bot.bot_handler.subprocess.Popen") as mock_popen, \
              patch("gvw_bot.bot_handler.time.sleep"), \
-             patch("gvw_bot.bot_handler.os.path.exists", return_value=True):
+             patch("gvw_bot.bot_handler.os.path.exists", return_value=True), \
+             patch.object(bot, "_resolve_systemd_service_name", return_value="gvw"):
             mock_check_output.side_effect = [
                 "1111111oldrev",
                 "2222222newrev",
@@ -620,7 +622,7 @@ class TestBotAndScheduler(unittest.TestCase):
         calls = [c.args[1] for c in bot.send_message.call_args_list]
         self.assertTrue(any("系統代碼更新成功" in c for c in calls))
         self.assertFalse(any("更新程序異常" in c for c in calls))
-        mock_popen.assert_called_once_with(["systemctl", "--user", "restart", "gvw_bot"])
+        mock_popen.assert_called_once_with(["systemctl", "--user", "restart", "gvw"])
         self.assertFalse(bot._updating)
 
     def test_owner_update_handles_git_fetch_failure(self):
