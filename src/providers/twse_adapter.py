@@ -242,11 +242,6 @@ class TWSEAdapter(DataProvider):
             return {}
         return data
 
-    def check_availability(self) -> bool:
-        self.logger.info("Checking TWSE API availability...")
-        res = self._get_data("top")
-        return res is not None
-
     async def stream_market_data(self, symbols: list[str]) -> AsyncIterable[Dict[str, Any]]:
         """
         Implementation of required async method for DataProvider.

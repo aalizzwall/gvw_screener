@@ -422,10 +422,6 @@ class FinMindAdapter(DataProvider):
             "updated_at": datetime.now().isoformat(),
         }
 
-    def check_availability(self) -> bool:
-        self.logger.info("Checking FinMind API availability...")
-        return bool(self._get_dataset("TaiwanStockInfo", "2330"))
-
     async def stream_market_data(self, symbols: List[str]) -> AsyncIterable[Dict[str, Any]]:
         for symbol in symbols:
             prices = await asyncio.to_thread(self.fetch_price_history, symbol, 7)

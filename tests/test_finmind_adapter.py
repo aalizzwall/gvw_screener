@@ -8,15 +8,6 @@ class TestFinMindAdapter(unittest.TestCase):
         self.adapter = FinMindAdapter()
 
     @patch('src.providers.finmind_adapter.requests.get')
-    def test_check_availability_success(self, mock_get):
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"status": 200, "data": [{"stock_id": "2330", "stock_name": "台積電"}]}
-        mock_get.return_value = mock_resp
-
-        self.assertTrue(self.adapter.check_availability())
-
-    @patch('src.providers.finmind_adapter.requests.get')
     def test_fetch_stock_data_normalization(self, mock_get):
         # Setup mock responses for different datasets
         def mock_side_effect(url, params, timeout):
