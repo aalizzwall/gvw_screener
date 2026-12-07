@@ -59,18 +59,6 @@ class FeedbackQueueStore:
         self._save(data)
         return entry
 
-    def append_note_to_latest(self, chat_id: Any, note: str) -> Optional[Dict[str, Any]]:
-        data = self._load()
-        reports = data.get("reports", [])
-        target_chat = str(chat_id)
-        for entry in reversed(reports):
-            if entry.get("chat_id") == target_chat and entry.get("status") == "pending":
-                existing = entry.get("note", "")
-                entry["note"] = (f"{existing}\n{note}".strip() if existing else note.strip())[:1000]
-                self._save(data)
-                return entry
-        return None
-
     def pending_reports(self) -> List[Dict[str, Any]]:
         return [
             r for r in self._load().get("reports", [])

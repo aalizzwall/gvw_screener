@@ -52,9 +52,6 @@ class ToolRegistry:
     def get(self, name: str) -> Optional[Tool]:
         return self._tools.get(name)
 
-    def list_tools(self) -> List[Tool]:
-        return list(self._tools.values())
-
     def execute(self, name: str, args: Dict[str, Any]) -> Any:
         """Executes tool safely with exception isolation."""
         tool = self.get(name)
