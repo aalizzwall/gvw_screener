@@ -37,7 +37,6 @@
 
 ```
 gvw_screener/
-├── main.py                     # 🌟 統一命令列進入點 (CLI)
 ├── gvw_bot/                    # 🤖 常駐 Telegram Bot 與排程服務
 │   ├── main.py                 # Bot & Daemon 主程式
 │   ├── scheduler.py            # 內建自主背景排程器 (GVWScheduler)
@@ -58,10 +57,9 @@ gvw_screener/
 │   │   ├── ranker.py           # GVW 綜合評分算法
 │   │   ├── signals.py          # K 線三步法信號過濾
 │   │   └── intraday.py         # 盤中即時監控
-│   ├── reporting/              # 📢 報表產製與通報
-│   │   ├── report_engine.py    # 篩選日報產製
-│   │   └── telegram_notifier.py# Telegram 發報模組
-│   └── cli.py                  # CLI 指令綁定
+│   └── reporting/              # 📢 報表產製與通報
+│       ├── report_engine.py    # 篩選日報產製
+│       └── telegram_notifier.py# Telegram 發報模組
 ├── systemd/
 │   └── gvw_bot.service         # Systemd User 服務設定檔
 └── tests/                      # 🧪 自動化測試套件
