@@ -7,11 +7,11 @@ from typing import Any, AsyncIterable, Dict, List, Optional
 
 import requests
 
-from src.interfaces.data_provider import DataProvider
+from src.interfaces.data_provider import MarketDataProvider
 from src.providers.resilience import AdaptiveBackoff, compute_backoff_seconds
 
 
-class FinMindAdapter(DataProvider):
+class FinMindAdapter(MarketDataProvider):
     """
     Adapter for FinMind Open Data API (https://finmindtrade.com).
     Supports token authentication via environment variable `FINMIND_API_TOKEN`
@@ -57,50 +57,6 @@ class FinMindAdapter(DataProvider):
                 except OSError as exc:
                     self.logger.warning("Error reading %s: %s", env_path, exc)
         return None
-
-    def validate_token(self) -> Dict[str, Any]:
-        if not self.token:
-            return {
-                "configured": False,
-                "tier": "guest",
-                "valid": False,
-                "message": "No FinMind token detected; using guest access.",
-            }
-
-        try:
-            response = requests.get(
-                self.BASE_URL,
-                params={
-                    "dataset": "TaiwanStockInfo",
-                    "data_id": "2330",
-                    "token": self.token,
-                },
-                timeout=10,
-            )
-            data = response.json()
-            if response.status_code == 200 and data.get("status") == 200:
-                masked = self.token[:6] + "..." + self.token[-4:] if len(self.token) > 10 else "***"
-                return {
-                    "configured": True,
-                    "valid": True,
-                    "tier": "registered",
-                    "token_masked": masked,
-                    "message": "FinMind token validation succeeded.",
-                }
-            return {
-                "configured": True,
-                "valid": False,
-                "tier": "invalid",
-                "error_msg": data.get("msg", response.text),
-                "message": f"FinMind token validation failed (HTTP {response.status_code}).",
-            }
-        except (requests.RequestException, ValueError) as exc:
-            return {
-                "configured": True,
-                "valid": False,
-                "error": str(exc),
-                "message": f"FinMind token validation failed: {exc}",
-            }
 
     def _get_dataset(
         self,
@@ -431,6 +387,3 @@ class FinMindAdapter(DataProvider):
             prices = await asyncio.to_thread(self.fetch_price_history, symbol, 7)
             for price in prices:
                 yield {"symbol": symbol, **price}
-
-    async def stream_stock_data(self, ticker: str) -> AsyncIterable[Dict[str, Any]]:
-        yield await asyncio.to_thread(self.fetch_stock_data, ticker)
