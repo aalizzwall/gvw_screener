@@ -8,7 +8,7 @@ from typing import Any, AsyncIterable, Dict, List, Optional
 import aiohttp
 import requests
 
-from src.interfaces.data_provider import DataProvider
+from src.interfaces.data_provider import MarketDataProvider
 from src.providers.resilience import AdaptiveBackoff, compute_backoff_seconds
 
 YAHOO_MIN_REQUEST_INTERVAL = 0.5
@@ -27,7 +27,7 @@ class TickerNotFoundError(Exception):
     """Raised when Yahoo confirms every supported market symbol is missing."""
 
 
-class YahooAdapter(DataProvider):
+class YahooAdapter(MarketDataProvider):
     """Fetch real stock data from Yahoo Finance."""
 
     CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
@@ -253,11 +253,6 @@ class YahooAdapter(DataProvider):
 
         return [item for item in await asyncio.gather(*(fetch_latest(s) for s in batch)) if item]
 
-    async def stream_stock_data(self, ticker: str) -> AsyncIterable[Dict[str, Any]]:
-        data = await asyncio.to_thread(self.fetch_stock_data, ticker)
-        if not data.get("error"):
-            yield data
-
     def fetch_market_index(self, index_ticker: str) -> Dict[str, Any]:
         prices = self.fetch_price_history(index_ticker, days=5)
         if not prices:
@@ -269,10 +264,3 @@ class YahooAdapter(DataProvider):
             "updated_at": latest["date"],
             "source": latest["source"],
         }
-
-    def check_availability(self) -> bool:
-        try:
-            return bool(self.fetch_price_history("^TWII", days=5))
-        except Exception as exc:
-            self.logger.warning("Yahoo availability check failed: %s", exc)
-            return False

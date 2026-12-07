@@ -105,23 +105,19 @@ os.makedirs(DATA_DIR, exist_ok=True)
 
 # State & Result files
 UNIVERSE_FILE = os.environ.get("GVW_UNIVERSE_FILE", os.path.join(BASE_DIR, "universe.json"))
-POINTER_FILE = os.environ.get("GVW_POINTER_FILE", os.path.join(BASE_DIR, "pointer.json"))
 RESULT_FILE = os.environ.get("GVW_RESULT_FILE", os.path.join(BASE_DIR, "all_rank.json"))
 HEALTH_STATUS_FILE = os.environ.get("GVW_HEALTH_FILE", os.path.join(BASE_DIR, "health_status.json"))
 MARKET_INDEX_FILE = os.environ.get("GVW_MARKET_INDEX_FILE", os.path.join(BASE_DIR, "market_index.json"))
-VIX_FILE = os.environ.get("GVW_VIX_FILE", os.path.join(DATA_DIR, "vix.json"))
 SIGNAL_CACHE_FILE = os.environ.get("GVW_SIGNAL_CACHE_FILE", os.path.join(BASE_DIR, "last_signals.json"))
 
 # Logs directory
 LOGS_DIR = os.path.join(BASE_DIR, "logs")
 os.makedirs(LOGS_DIR, exist_ok=True)
-COLLECTOR_LOG_FILE = os.path.join(LOGS_DIR, "collector.log")
 
 # TTL Settings (Hours)
 TTL_HIGH_SCORE = 4    # Score > 0.9
 TTL_MID_SCORE = 24    # Score > 0.6
 TTL_LOW_SCORE = 168   # Others (7 days)
-MAX_CONSECUTIVE_FAILURES = 3
 
 # Telegram Configuration
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")

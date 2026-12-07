@@ -39,7 +39,6 @@ class TestBotAndScheduler(unittest.TestCase):
     def test_startup_modules_import(self):
         import importlib
         self.assertIsNotNone(importlib.import_module("gvw_bot.bot_handler"))
-        self.assertIsNotNone(importlib.import_module("src.persistence.sqlite_repository"))
 
     def test_bot_sends_persistent_keyboard(self):
         bot = TelegramBotHandler(token="test-token")

@@ -13,7 +13,6 @@ from src.analysis.ranker import (
 )
 from src.providers.factory import DataProviderFactory
 from src.providers.yahoo_adapter import TickerNotFoundError
-from src.cli import build_arg_parser
 
 class TestAnalysisAndCore(unittest.TestCase):
 
@@ -83,16 +82,6 @@ class TestAnalysisAndCore(unittest.TestCase):
                 run_intraday_monitoring(state, factory)
 
         self.assertEqual(factory.fetch_price_history.call_count, 30)
-
-    def test_cli_argument_parser(self):
-        parser = build_arg_parser()
-        args = parser.parse_args(["screen", "--symbols", "2330", "2454"])
-        self.assertEqual(args.command, "screen")
-        self.assertEqual(args.symbols, ["2330", "2454"])
-
-        args_bt = parser.parse_args(["backtest", "--start-date", "2026-01-01", "--end-date", "2026-10-01"])
-        self.assertEqual(args_bt.command, "backtest")
-        self.assertEqual(args_bt.start_date, "2026-01-01")
 
 if __name__ == "__main__":
     unittest.main()

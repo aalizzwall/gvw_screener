@@ -19,15 +19,3 @@ class MarketDataProvider(ABC):
         """
         pass
 
-class DataProvider(MarketDataProvider):
-    """
-    原有介面的相容版本，將其轉化為支援流式處理的深層介面。
-    """
-
-    @abstractmethod
-    async def stream_stock_data(self, ticker: str) -> AsyncIterable[Dict[str, Any]]:
-        """
-        以流式方式獲取單一標的的全面數據。
-        """
-        pass
-

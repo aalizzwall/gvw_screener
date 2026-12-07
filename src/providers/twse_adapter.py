@@ -6,10 +6,10 @@ import math
 import random
 from datetime import datetime
 from typing import Dict, Any, List, Optional, AsyncIterable, Union
-from src.interfaces.data_provider import DataProvider
+from src.interfaces.data_provider import MarketDataProvider
 from src.providers.resilience import AdaptiveBackoff
 
-class TWSEAdapter(DataProvider):
+class TWSEAdapter(MarketDataProvider):
     """
     Adapter for the TWSE (Taiwan Stock Exchange) OpenAPI.
     """
@@ -242,11 +242,6 @@ class TWSEAdapter(DataProvider):
             return {}
         return data
 
-    def check_availability(self) -> bool:
-        self.logger.info("Checking TWSE API availability...")
-        res = self._get_data("top")
-        return res is not None
-
     async def stream_market_data(self, symbols: list[str]) -> AsyncIterable[Dict[str, Any]]:
         """
         Implementation of required async method for DataProvider.
@@ -254,9 +249,3 @@ class TWSEAdapter(DataProvider):
         for symbol in symbols:
             data = await asyncio.to_thread(self.fetch_market_index, symbol)
             yield {"symbol": symbol, "data": data}
-
-    async def stream_stock_data(self, ticker: str) -> AsyncIterable[Dict[str, Any]]:
-        """
-        Implementation of required async method for DataProvider.
-        """
-        yield await asyncio.to_thread(self.fetch_stock_data, ticker)
