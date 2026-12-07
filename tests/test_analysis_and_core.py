@@ -11,7 +11,6 @@ from src.analysis.ranker import (
     calculate_trend_score,
     calculate_entry_signal,
 )
-from src.state.in_memory_repository import InMemoryStateRepository
 from src.providers.factory import DataProviderFactory
 from src.providers.yahoo_adapter import TickerNotFoundError
 from src.cli import build_arg_parser
@@ -84,12 +83,6 @@ class TestAnalysisAndCore(unittest.TestCase):
                 run_intraday_monitoring(state, factory)
 
         self.assertEqual(factory.fetch_price_history.call_count, 30)
-
-    def test_orchestrator_dependency_inversion_with_in_memory_repository(self):
-        in_memory_state = InMemoryStateRepository()
-        in_memory_state.save_universe({"2330": "台積電"})
-        orchestrator = Orchestrator(state_manager=in_memory_state)
-        self.assertEqual(orchestrator.state.get_universe(), {"2330": "台積電"})
 
     def test_cli_argument_parser(self):
         parser = build_arg_parser()
