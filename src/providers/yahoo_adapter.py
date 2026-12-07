@@ -264,10 +264,3 @@ class YahooAdapter(MarketDataProvider):
             "updated_at": latest["date"],
             "source": latest["source"],
         }
-
-    def check_availability(self) -> bool:
-        try:
-            return bool(self.fetch_price_history("^TWII", days=5))
-        except Exception as exc:
-            self.logger.warning("Yahoo availability check failed: %s", exc)
-            return False

@@ -239,13 +239,3 @@ class DataProviderFactory:
         except Exception as e:
             logger.warning(f"[FACTORY] VIX fetch failed: {e}")
             return {}
-
-    def check_availability(self) -> Dict[str, bool]:
-        """
-        Check health/connectivity of all underlying providers.
-        """
-        return {
-            "twse": self.twse.check_availability(),
-            "finmind": self.finmind.check_availability(),
-            "yahoo": self.yahoo.check_availability()
-        }

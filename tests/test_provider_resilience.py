@@ -874,9 +874,9 @@ class AdaptiveBackoffWiringTests(unittest.TestCase):
         limited = unittest.mock.Mock(status_code=429)
 
         with patch("src.providers.twse_adapter.requests.get", return_value=limited):
-            result = adapter.check_availability()
+            result = adapter.fetch_market_index("TAIEX")
 
-        self.assertFalse(result)
+        self.assertEqual(result, {})
         self.assertTrue(adapter.adaptive_backoff.is_on_cooldown())
 
 
