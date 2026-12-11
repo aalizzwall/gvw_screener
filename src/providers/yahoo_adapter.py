@@ -164,7 +164,8 @@ class YahooAdapter(MarketDataProvider):
 
         for symbol in self._symbols(ticker):
             try:
-                info = yf.Ticker(symbol).info
+                ticker_obj = yf.Ticker(symbol)
+                info = ticker_obj.info
             except Exception as exc:
                 self.logger.warning("Yahoo stock data failed for %s: %s", symbol, exc)
                 continue
@@ -175,6 +176,24 @@ class YahooAdapter(MarketDataProvider):
                 continue
 
             dividend_yield = self._number(info.get("dividendYield")) * 100
+            financials_payload: Dict[str, Any] = {
+                "income_statement": {
+                    "revenue": self._number(info.get("totalRevenue")),
+                    "net_income": self._number(info.get("netIncomeToCommon")),
+                    "gross_profit": self._number(info.get("grossProfits")),
+                    "operating_income": self._number(info.get("operatingIncome")),
+                    "operating_expenses": self._number(info.get("operatingExpenses")),
+                    "eps": self._number(info.get("trailingEps")),
+                },
+                "balance_sheet": {
+                    "total_assets": self._number(info.get("totalAssets")),
+                    "total_liabilities": self._number(info.get("totalLiabilities")),
+                    "total_equity": self._number(info.get("totalStockholderEquity")),
+                },
+            }
+            history = self._quarterly_history(ticker_obj)
+            if history:
+                financials_payload["history"] = history
             return {
                 "ticker": ticker,
                 "source": "yahoo_finance",
@@ -188,25 +207,43 @@ class YahooAdapter(MarketDataProvider):
                     "yield": round(dividend_yield, 4),
                     "roe": round(self._number(info.get("returnOnEquity")) * 100, 2),
                 },
-                "financials": {
-                    "income_statement": {
-                        "revenue": self._number(info.get("totalRevenue")),
-                        "net_income": self._number(info.get("netIncomeToCommon")),
-                        "gross_profit": self._number(info.get("grossProfits")),
-                        "operating_income": self._number(info.get("operatingIncome")),
-                        "operating_expenses": self._number(info.get("operatingExpenses")),
-                        "eps": self._number(info.get("trailingEps")),
-                    },
-                    "balance_sheet": {
-                        "total_assets": self._number(info.get("totalAssets")),
-                        "total_liabilities": self._number(info.get("totalLiabilities")),
-                        "total_equity": self._number(info.get("totalStockholderEquity")),
-                    },
-                },
+                "financials": financials_payload,
                 "shareholders": [],
             }
 
         return {"ticker": ticker, "source": "yahoo_finance", "error": "No usable Yahoo Finance data"}
+
+    def _quarterly_history(self, ticker_obj: Any) -> List[Dict[str, Any]]:
+        try:
+            stmt = getattr(ticker_obj, "quarterly_income_stmt", None)
+            if stmt is None or getattr(stmt, "empty", True) or not hasattr(stmt, "columns"):
+                return []
+        except Exception:
+            return []
+
+        history: List[Dict[str, Any]] = []
+        for col in sorted(stmt.columns):
+            try:
+                dt = col.to_pydatetime() if hasattr(col, "to_pydatetime") else col
+                date_str = dt.strftime("%Y-%m-%d")
+                period = f"{dt.year}Q{(dt.month - 1) // 3 + 1}"
+            except Exception:
+                continue
+
+            series = stmt[col]
+            rev = next((self._number(series[k]) for k in ("Total Revenue", "Operating Revenue") if k in series.index and self._number(series[k]) != 0.0), 0.0)
+            ni = next((self._number(series[k]) for k in ("Net Income", "Net Income Common Stockholders") if k in series.index and self._number(series[k]) != 0.0), 0.0)
+            eps = next((self._number(series[k]) for k in ("Basic EPS", "Diluted EPS") if k in series.index and self._number(series[k]) != 0.0), 0.0)
+            if rev == 0.0 and ni == 0.0 and eps == 0.0:
+                continue
+            history.append({
+                "date": date_str,
+                "period": period,
+                "revenue": rev,
+                "net_income": ni,
+                "eps": eps,
+            })
+        return history
 
     async def stream_market_data(self, symbols: list[str]) -> AsyncIterable[Dict[str, Any]]:
         timeout = aiohttp.ClientTimeout(total=20)

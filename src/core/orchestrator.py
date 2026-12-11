@@ -16,6 +16,8 @@ from src.config import (
 logger = logging.getLogger(__name__)
 PRICE_TTL_HOURS = 1
 YAHOO_NOT_FOUND_THRESHOLD = 3
+DEGRADED_THROTTLE_RATIO = 0.20
+DEAD_WARNING_RATIO = 0.20
 
 class Orchestrator:
     """
@@ -89,6 +91,35 @@ class Orchestrator:
         logger.info("Initialized stock universe with %d tickers.", len(universe))
         return universe
 
+    @staticmethod
+    def _merge_financial_history(
+        existing: List[Dict[str, Any]],
+        incoming: List[Dict[str, Any]],
+        income_statement: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        by_key: Dict[str, Dict[str, Any]] = {}
+        for entry in list(existing) + list(incoming):
+            if not isinstance(entry, dict):
+                continue
+            key = str(entry.get("period") or entry.get("date") or "")
+            if key:
+                by_key[key] = entry
+        if not incoming and isinstance(income_statement, dict):
+            period = income_statement.get("period")
+            if (
+                period
+                and income_statement.get("period_type") == "單季"
+                and (income_statement.get("revenue") or income_statement.get("net_income"))
+            ):
+                by_key[str(period)] = {
+                    "date": income_statement.get("date", ""),
+                    "period": str(period),
+                    "revenue": income_statement.get("revenue", 0.0),
+                    "net_income": income_statement.get("net_income", 0.0),
+                    "eps": income_statement.get("eps", 0.0),
+                }
+        return sorted(by_key.values(), key=lambda x: (str(x.get("period", "")), str(x.get("date", ""))))[-12:]
+
     def update_stock(
         self,
         ticker: str,
@@ -152,10 +183,22 @@ class Orchestrator:
         existing_data.setdefault('price_data_updated_at', updated_at_str)
 
         if financials_updated:
+            existing_history = (
+                existing_data.get('financials', {}).get('history', [])
+                if isinstance(existing_data.get('financials'), dict) else []
+            )
+            new_financials = dict(new_data.get('financials') or {})
+            merged_history = self._merge_financial_history(
+                existing_history,
+                new_financials.get('history') or [],
+                new_financials.get('income_statement') or {},
+            )
+            if merged_history:
+                new_financials['history'] = merged_history
             existing_data['ticker'] = ticker
             if name:
                 existing_data['name'] = name
-            existing_data['financials'] = new_data.get('financials', {})
+            existing_data['financials'] = new_financials
             existing_data['basic_info'] = new_data.get('basic_info', {})
             existing_data['financial_data_source'] = new_data.get('source', 'unknown')
             existing_data['financial_data_updated_at'] = new_data.get('updated_at', now)
@@ -274,11 +317,24 @@ class Orchestrator:
         health_status = self.state.get_health_status()
 
         effective_batch_ratio = self.adaptive_backoff.get_batch_ratio(batch_ratio)
-        degraded_health = any(
-            (health or {}).get("status") in ("dead", "degraded")
-            for health in health_status.values()
+        dead_count = sum(
+            1 for t in universe_map
+            if (health_status.get(t) or {}).get("status") == "dead"
         )
-        if degraded_health:
+        if dead_count / len(universe_map) >= DEAD_WARNING_RATIO:
+            logger.warning(
+                "⚠️ High dead ticker ratio: %s/%s (%.1f%%) marked dead.",
+                dead_count,
+                len(universe_map),
+                (dead_count / len(universe_map)) * 100,
+            )
+
+        active_count = len(universe_map) - dead_count
+        degraded_count = sum(
+            1 for t in universe_map
+            if (health_status.get(t) or {}).get("status") == "degraded"
+        )
+        if active_count > 0 and (degraded_count / active_count) >= DEGRADED_THROTTLE_RATIO:
             effective_batch_ratio = min(effective_batch_ratio, MIN_BATCH_RATIO)
 
         logger.info("\n--- Global Oldest-First Polling ---")

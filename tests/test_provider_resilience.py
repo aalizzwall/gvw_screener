@@ -812,6 +812,98 @@ class AdaptiveCollectionCycleTests(unittest.TestCase):
 
         self.assertEqual(factory.stock_calls, 2)
 
+    def test_collection_cycle_ignores_dead_tickers_when_throttling(self):
+        universe = {f"{1000 + i}": f"Stock {i}" for i in range(100)}
+        state = FakeState(universe=universe)
+        state.health = {"1000": {"status": "dead", "failures": 3, "yahoo_not_found_count": 3}}
+        factory = FakeFactory(None, [])
+        orchestrator = self._make_orchestrator(state, factory)
+
+        orchestrator.run_collection_cycle(batch_ratio=0.5)
+
+        self.assertEqual(factory.stock_calls, 50)
+
+    def test_collection_cycle_does_not_shrink_batch_below_degraded_threshold(self):
+        universe = {f"{1000 + i}": f"Stock {i}" for i in range(100)}
+        state = FakeState(universe=universe)
+        state.health = {f"{1000 + i}": {"status": "degraded", "failures": 1} for i in range(19)}
+        factory = FakeFactory(None, [])
+        orchestrator = self._make_orchestrator(state, factory)
+
+        orchestrator.run_collection_cycle(batch_ratio=0.5)
+
+        self.assertEqual(factory.stock_calls, 50)
+
+    def test_collection_cycle_shrinks_batch_at_degraded_threshold(self):
+        universe = {f"{1000 + i}": f"Stock {i}" for i in range(100)}
+        state = FakeState(universe=universe)
+        state.health = {f"{1000 + i}": {"status": "degraded", "failures": 1} for i in range(20)}
+        factory = FakeFactory(None, [])
+        orchestrator = self._make_orchestrator(state, factory)
+
+        orchestrator.run_collection_cycle(batch_ratio=0.5)
+
+        self.assertEqual(factory.stock_calls, 2)
+
+    def test_update_stock_preserves_and_merges_financial_history(self):
+        state = FakeState(
+            universe={"2330": "台積電"},
+            stock_data={
+                "ticker": "2330",
+                "financials": {
+                    "income_statement": {"revenue": 90},
+                    "history": [{"period": "2025Q1", "date": "2025-03-31", "revenue": 90, "net_income": 20, "eps": 2.0}],
+                },
+                "financial_data_updated_at": "2025-04-01T00:00:00",
+                "price_data_updated_at": "2026-12-10T00:00:00",
+            },
+        )
+        factory = FakeFactory(
+            {
+                "ticker": "2330",
+                "source": "twse",
+                "financials": {
+                    "income_statement": {
+                        "period": "2026Q1",
+                        "period_type": "單季",
+                        "date": "2026-03-31",
+                        "revenue": 120,
+                        "net_income": 30,
+                        "eps": 3.0,
+                    },
+                    "balance_sheet": {},
+                },
+                "basic_info": {},
+            },
+            [],
+        )
+        orchestrator = self._make_orchestrator(state, factory)
+        orchestrator.update_stock("2330", force=True)
+        history = state.get_stock_data("2330")["financials"]["history"]
+        self.assertEqual([h["period"] for h in history], ["2025Q1", "2026Q1"])
+
+    def test_yahoo_fetch_stock_data_extracts_quarterly_history(self):
+        import pandas as pd
+
+        cols = [pd.Timestamp("2025-03-31"), pd.Timestamp("2025-06-30")]
+        stmt = pd.DataFrame(
+            {
+                cols[0]: [1000.0, 200.0, 2.5],
+                cols[1]: [1200.0, 250.0, 3.0],
+            },
+            index=["Total Revenue", "Net Income", "Basic EPS"],
+        )
+        fake_ticker = unittest.mock.Mock()
+        fake_ticker.info = {"longName": "TSMC", "totalRevenue": 1200.0, "trailingEps": 3.0}
+        fake_ticker.quarterly_income_stmt = stmt
+
+        with patch("yfinance.Ticker", return_value=fake_ticker):
+            data = YahooAdapter().fetch_stock_data("2330")
+
+        self.assertEqual(len(data["financials"]["history"]), 2)
+        self.assertEqual(data["financials"]["history"][0]["period"], "2025Q1")
+        self.assertEqual(data["financials"]["history"][1]["revenue"], 1200.0)
+
 
 class AdaptiveBackoffWiringTests(unittest.TestCase):
     def test_yahoo_429_uses_jittered_exponential_backoff_then_recovers(self):

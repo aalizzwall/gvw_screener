@@ -34,6 +34,9 @@ class TestMaintenanceAgent(unittest.TestCase):
             logs_dir=self.logs_dir,
             data_dir=self.data_dir,
         )
+        agy_patcher = patch.object(MaintenanceAgent, "_find_agy_bin", return_value=None)
+        agy_patcher.start()
+        self.addCleanup(agy_patcher.stop)
 
     def tearDown(self):
         self.temp_dir.cleanup()

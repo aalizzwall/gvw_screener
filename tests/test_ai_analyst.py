@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -28,10 +29,17 @@ class TestAIAnalyst(unittest.TestCase):
             ("src.analysis.ai_analyst.GEMINI_API_KEY", ""),
             ("src.analysis.ai_analyst.OPENAI_API_KEY", ""),
             ("src.analysis.ai_analyst.LOCAL_AI_BASE_URL", ""),
+            ("src.state.ai_provider.LOCAL_AI_BASE_URL", ""),
         ):
             patcher = patch(target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        env_patcher = patch.dict(
+            os.environ,
+            {"LOCAL_AI_BASE_URL": "", "LM_STUDIO_BASE_URL": ""},
+        )
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
         patcher = patch(
             "src.analysis.ai_analyst.AIProviderPreferenceStore",
             return_value=self.provider_store,
@@ -632,7 +640,9 @@ class TestAIProviderPreferenceStore(unittest.TestCase):
             self.assertEqual(reloaded.get_chain(), ["gemma/gemma-3-27b-it", "openai/gpt-4o"])
 
     def test_local_base_url_persistence(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch("src.state.ai_provider.LOCAL_AI_BASE_URL", ""), \
+             patch.dict(os.environ, {"LOCAL_AI_BASE_URL": "", "LM_STUDIO_BASE_URL": ""}):
             store = AIProviderPreferenceStore(f"{tmp}/ai_provider.json")
             self.assertEqual(store.get_local_base_url(), "")
 
@@ -744,6 +754,34 @@ class TestAIProviderPreferenceStore(unittest.TestCase):
         self.assertEqual(mock_req.call_args_list[1].args[0], "gemma")
         self.assertIn("openai/gpt-4o", skip_models)
         self.assertIn("openai/gpt-4o-mini", skip_models)
+
+    def test_get_macro_context_extracts_taiex_from_twse_stats(self):
+        from src.analysis.ai_analyst import _get_macro_context
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = StateManager(
+                data_dir=f"{tmp}/data",
+                market_index_file=f"{tmp}/market_index.json",
+            )
+            state.save_market_index({
+                "updated_at": "2026-12-10T14:00:00",
+                "stats": [
+                    {"指數": "其他指數", "收盤指數": "100.00"},
+                    {
+                        "指數": "發行量加權股價指數",
+                        "收盤指數": "23,125.08",
+                        "漲跌": "-",
+                        "漲跌點數": "148.27",
+                        "漲跌百分比": "-0.64",
+                        "日期": "1151210",
+                    },
+                ],
+                "vix": 14.5,
+            })
+            macro = _get_macro_context(state)
+            self.assertEqual(macro["index_close"], 23125.08)
+            self.assertEqual(macro["change"], "-148.27 (-0.64%)")
+            self.assertEqual(macro["as_of"], "1151210")
 
 
 if __name__ == "__main__":

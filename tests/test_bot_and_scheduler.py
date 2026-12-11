@@ -1134,6 +1134,24 @@ class TestBotAndScheduler(unittest.TestCase):
             self.assertIn("第三筆回覆", pending[0]["bot_replies"][2])
             self.assertIn("第三筆回覆", pending[0]["bot_reply"])
 
+    def test_feedback_queue_store_monotonic_ids_past_200_limit(self):
+        from src.state.feedback_queue import FeedbackQueueStore
+        with tempfile.TemporaryDirectory() as temp_dir:
+            fb_store = FeedbackQueueStore(f"{temp_dir}/feedback.json")
+            created_ids = [
+                fb_store.add_report(chat_id=1, user_id=1, note=f"err-{i}")["id"]
+                for i in range(1, 206)
+            ]
+            self.assertEqual(created_ids[-5:], [201, 202, 203, 204, 205])
+            self.assertEqual(len(fb_store.pending_reports()), 200)
+
+            self.assertTrue(fb_store.mark_resolved(205, "resolved", "fixed"))
+            resolved = fb_store.reports_with_status("resolved")
+            self.assertEqual([r["id"] for r in resolved], [205])
+            pending_ids = {r["id"] for r in fb_store.pending_reports()}
+            self.assertNotIn(205, pending_ids)
+            self.assertIn(201, pending_ids)
+
     def test_poll_once_handles_authorized_photo_and_cleans_up(self):
         bot = TelegramBotHandler(
             token="test-token",
