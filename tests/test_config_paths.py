@@ -8,7 +8,11 @@ import src.config as cfg
 class TestConfigPaths(unittest.TestCase):
     def test_env_file_ignores_dead_pi_paths(self):
         # Only the Raspberry Pi candidates "exist" -> nothing is found.
-        with patch("os.path.exists", lambda p: p.startswith("/home/pi/")):
+        with (
+            patch("os.getcwd", return_value="/tmp/gvw_work"),
+            patch("os.path.expanduser", lambda p: p.replace("~", "/tmp/test_home", 1)),
+            patch("os.path.exists", lambda p: p.startswith("/home/pi/")),
+        ):
             self.assertIsNone(cfg._find_env_file())
 
     def test_env_file_prefers_cwd_then_hermes(self):
