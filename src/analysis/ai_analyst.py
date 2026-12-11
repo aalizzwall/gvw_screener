@@ -302,11 +302,34 @@ def _get_macro_context(state: StateManager) -> Dict[str, Any]:
             "status": "本機無最新大盤指數快照，建議關注總經利率與通膨趨勢",
         }
     close_val = m_idx.get("price") or m_idx.get("close")
+    change_val = m_idx.get("change")
+    as_of = m_idx.get("date") or m_idx.get("updated_at")
+
+    if (close_val is None or change_val is None) and isinstance(m_idx.get("stats"), list):
+        for row in m_idx["stats"]:
+            if not isinstance(row, dict) or row.get("指數") != "發行量加權股價指數":
+                continue
+            if close_val is None and row.get("收盤指數") not in (None, ""):
+                try:
+                    close_val = float(str(row["收盤指數"]).replace(",", "").strip())
+                except (ValueError, TypeError):
+                    close_val = row.get("收盤指數")
+            if change_val is None and row.get("漲跌點數") not in (None, ""):
+                pts = str(row["漲跌點數"]).replace(",", "").strip()
+                sign = str(row.get("漲跌", "")).strip()
+                if sign in ("+", "-") and not pts.startswith(("+", "-")):
+                    pts = f"{sign}{pts}"
+                pct = str(row.get("漲跌百分比", "")).strip()
+                change_val = f"{pts} ({pct}%)" if pct else pts
+            if not m_idx.get("date") and row.get("日期"):
+                as_of = row["日期"]
+            break
+
     return {
         "market_benchmark": m_idx.get("index_ticker", "加權指數 (TAIEX)"),
         "index_close": close_val,
-        "change": m_idx.get("change"),
-        "as_of": m_idx.get("date") or m_idx.get("updated_at"),
+        "change": change_val,
+        "as_of": as_of,
         "market_environment": "大盤資料已同步",
     }
 

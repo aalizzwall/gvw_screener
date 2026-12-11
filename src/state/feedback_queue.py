@@ -27,7 +27,7 @@ class FeedbackQueueStore:
     ) -> Dict[str, Any]:
         data = self._load()
         reports = data.get("reports", [])
-        report_id = len(reports) + 1
+        report_id = max((r.get("id", 0) for r in reports if isinstance(r, dict)), default=0) + 1
 
         replies_list = [
             str(r).strip()[:2000]
