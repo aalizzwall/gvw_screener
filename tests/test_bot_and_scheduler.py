@@ -1322,6 +1322,140 @@ class TestBotAndScheduler(unittest.TestCase):
         mock_analyze.assert_called_once_with("AAPL")
         self.assertIn("AAPL 個股 AI 評估", bot.send_message.call_args_list[-1].args[1])
 
+    def test_job_premarket_data_check_updates_heartbeat(self):
+        scheduler = GVWScheduler(heartbeat_mgr=self.hb)
+        scheduler.autopilot = Mock()
+        scheduler.autopilot.premarket_check.return_value = {
+            "after": {"stale": 2, "total": 100},
+            "refreshed": 5,
+        }
+
+        scheduler.job_premarket_data_check()
+
+        scheduler.autopilot.premarket_check.assert_called_once_with()
+        status = self.hb.jobs_status["premarket_data_check"]
+        self.assertEqual(status["status"], "ok")
+        self.assertEqual(status["message"], "stale 2/100 refreshed=5")
+
+    def test_job_autopilot_guard_updates_heartbeat_ok_and_warning(self):
+        scheduler = GVWScheduler(heartbeat_mgr=self.hb)
+        scheduler.autopilot = Mock()
+
+        scheduler.autopilot.intraday_guard.return_value = {"issues": []}
+        scheduler.job_autopilot_guard()
+        scheduler.autopilot.intraday_guard.assert_called_with(light=True)
+        self.assertEqual(self.hb.jobs_status["autopilot_guard"]["status"], "ok")
+        self.assertEqual(self.hb.jobs_status["autopilot_guard"]["message"], "healthy")
+
+        scheduler.autopilot.intraday_guard.return_value = {"issues": ["db lock", "stale data"]}
+        scheduler.job_autopilot_guard()
+        self.assertEqual(self.hb.jobs_status["autopilot_guard"]["status"], "warning")
+        self.assertEqual(self.hb.jobs_status["autopilot_guard"]["message"], "db lock; stale data")
+
+    def test_job_postmarket_review_updates_heartbeat(self):
+        scheduler = GVWScheduler(heartbeat_mgr=self.hb)
+        scheduler.autopilot = Mock()
+        scheduler.autopilot.postmarket_review.return_value = {"recorded": 10, "filled": 3}
+
+        scheduler.job_postmarket_review()
+
+        scheduler.autopilot.postmarket_review.assert_called_once_with()
+        status = self.hb.jobs_status["postmarket_review"]
+        self.assertEqual(status["status"], "ok")
+        self.assertEqual(status["message"], "recorded=10 outcomes+=3")
+
+    def test_job_nightly_maintenance_truncates_and_updates_heartbeat(self):
+        scheduler = GVWScheduler(heartbeat_mgr=self.hb)
+        scheduler.autopilot = Mock()
+        long_action = "vacuum:" + ("x" * 220)
+        scheduler.autopilot.nightly_maintenance.return_value = ["rotate_logs", long_action]
+
+        scheduler.job_nightly_maintenance()
+
+        scheduler.autopilot.nightly_maintenance.assert_called_once_with()
+        status = self.hb.jobs_status["nightly_maintenance"]
+        self.assertEqual(status["status"], "ok")
+        expected_msg = f"rotate_logs; {long_action}"[:200]
+        self.assertEqual(status["message"], expected_msg)
+        self.assertEqual(len(status["message"]), 200)
+
+    def test_job_portfolio_check_sends_alerts_and_updates_heartbeat(self):
+        scheduler = GVWScheduler(heartbeat_mgr=self.hb)
+        fake_state = Mock()
+        price_alerts = [{"chat_id": "101", "message": "2330 hit target"}]
+        div_alerts = [{"chat_id": "202", "message": "2412 ex-dividend tomorrow"}]
+
+        with (
+            patch("gvw_bot.scheduler.StateManager", return_value=fake_state),
+            patch("gvw_bot.scheduler.check_portfolio", return_value=price_alerts) as mock_port,
+            patch("gvw_bot.scheduler.check_dividend_alerts", return_value=div_alerts) as mock_div,
+            patch("gvw_bot.scheduler.send_telegram_message") as mock_send,
+        ):
+            scheduler.job_portfolio_check()
+
+        mock_port.assert_called_once_with(scheduler.portfolio_store, fake_state)
+        mock_div.assert_called_once_with(scheduler.portfolio_store, scheduler.yahoo_dividends)
+        self.assertEqual(mock_send.call_count, 2)
+        mock_send.assert_any_call("2330 hit target", chat_id="101")
+        mock_send.assert_any_call("2412 ex-dividend tomorrow", chat_id="202")
+        status = self.hb.jobs_status["portfolio_check"]
+        self.assertEqual(status["status"], "ok")
+        self.assertEqual(status["message"], "Generated 2 alerts")
+
+    def test_job_ipo_check_broadcasts_to_home_channel_and_updates_heartbeat(self):
+        scheduler = GVWScheduler(heartbeat_mgr=self.hb)
+        ipo_alerts = [{"message": "New IPO 6789"}, {"message": "New IPO 7890"}]
+
+        with (
+            patch("gvw_bot.scheduler.TELEGRAM_HOME_CHANNEL", "-100999"),
+            patch("gvw_bot.scheduler.fetch_ipo_alerts", return_value=ipo_alerts) as mock_ipo,
+            patch("gvw_bot.scheduler.send_telegram_message") as mock_send,
+        ):
+            scheduler.job_ipo_check()
+
+        mock_ipo.assert_called_once_with()
+        self.assertEqual(mock_send.call_count, 2)
+        mock_send.assert_any_call("New IPO 6789", chat_id="-100999")
+        mock_send.assert_any_call("New IPO 7890", chat_id="-100999")
+        status = self.hb.jobs_status["ipo_check"]
+        self.assertEqual(status["status"], "ok")
+        self.assertEqual(status["message"], "2 new IPO alerts")
+
+    def test_job_daily_collection_runs_full_cycle_and_updates_heartbeat(self):
+        scheduler = GVWScheduler(heartbeat_mgr=self.hb)
+        scheduler.orchestrator = Mock()
+        scheduler.orchestrator.run_collection_cycle.return_value = {"updated": 50}
+
+        scheduler.job_daily_collection()
+
+        scheduler.orchestrator.run_collection_cycle.assert_called_once_with(batch_ratio=1.0, force=False)
+        status = self.hb.jobs_status["daily_collection"]
+        self.assertEqual(status["status"], "ok")
+        self.assertEqual(status["message"], "Fetched: {'updated': 50}")
+
+    def test_job_daily_ranking_runs_ranking_and_updates_heartbeat(self):
+        scheduler = GVWScheduler(heartbeat_mgr=self.hb)
+
+        with patch("gvw_bot.scheduler.run_ranking", return_value={"data": [{"ticker": "2330"}, {"ticker": "2317"}]}) as mock_rank:
+            scheduler.job_daily_ranking()
+
+        mock_rank.assert_called_once_with()
+        status = self.hb.jobs_status["daily_ranking"]
+        self.assertEqual(status["status"], "ok")
+        self.assertEqual(status["message"], "Ranked 2 stocks")
+
+    def test_job_periodic_sync_runs_partial_cycle_and_updates_heartbeat(self):
+        scheduler = GVWScheduler(heartbeat_mgr=self.hb)
+        scheduler.orchestrator = Mock()
+        scheduler.orchestrator.run_collection_cycle.return_value = {"updated": 10}
+
+        scheduler.job_periodic_sync()
+
+        scheduler.orchestrator.run_collection_cycle.assert_called_once_with(batch_ratio=0.1, force=False)
+        status = self.hb.jobs_status["periodic_sync"]
+        self.assertEqual(status["status"], "ok")
+        self.assertEqual(status["message"], "Sync stats: {'updated': 10}")
+
 
 if __name__ == "__main__":
     unittest.main()
