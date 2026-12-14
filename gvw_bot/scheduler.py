@@ -182,7 +182,7 @@ class GVWScheduler:
             grace_minutes=50,
         ))
 
-        # 8. Autopilot: lightweight guard, pre-open through close (no VACUUM during market)
+        # 8. Autopilot: lightweight guard, pre-open through close
         self.jobs.append(ScheduledJob(
             name="autopilot_guard",
             func=self.job_autopilot_guard,
@@ -200,7 +200,7 @@ class GVWScheduler:
             grace_minutes=120,
         ))
 
-        # 10. Autopilot: nightly heavy maintenance (log rotation, VACUUM), every day
+        # 10. Autopilot: nightly maintenance (log rotation, lock cleanup, AI failover), every day
         self.jobs.append(ScheduledJob(
             name="nightly_maintenance",
             func=self.job_nightly_maintenance,

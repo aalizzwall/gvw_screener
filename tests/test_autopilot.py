@@ -117,7 +117,7 @@ class TestAutoPilot(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.healthy = {"memory": {"percent": 40}, "disk": {"percent": 40}, "cpu_temp": 50,
-                        "database": {"all_ok": True}, "heartbeat": {"exists": True, "fresh": True},
+                        "heartbeat": {"exists": True, "fresh": True},
                         "connectivity": {"telegram": {"ok": True}, "twse": {"ok": True},
                                          "ai": {"primary": "g", "primary_ok": True}}}
 

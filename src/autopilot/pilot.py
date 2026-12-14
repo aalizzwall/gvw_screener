@@ -111,8 +111,6 @@ class AutoPilot:
         temp = diag.get("cpu_temp")
         if temp is not None and temp >= 75:
             issues.append(f"CPU 溫度 {temp}°C")
-        if not diag.get("database", {}).get("all_ok", True):
-            issues.append("SQLite 完整性檢查失敗")
         hb = diag.get("heartbeat", {})
         if hb.get("exists") and not hb.get("fresh", True):
             issues.append("心跳過久未更新")
