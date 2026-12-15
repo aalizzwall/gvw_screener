@@ -131,8 +131,17 @@ class FinMindAdapter(MarketDataProvider):
     def _normalize_fs(self, fs_data: List[Dict[str, Any]]) -> Dict[str, Any]:
         if not fs_data:
             return {}
+        dated_items = [(str(item.get("date"))[:10], item) for item in fs_data if item.get("date")]
+        if dated_items:
+            latest_date = max(d for d, _ in dated_items)
+            target_items = [item for d, item in dated_items if d == latest_date]
+            fs_date = next(item.get("date") for d, item in dated_items if d == latest_date)
+        else:
+            target_items = fs_data
+            fs_date = None
+
         metrics: Dict[str, float] = {}
-        for item in fs_data:
+        for item in target_items:
             metric_type = item.get("type")
             if metric_type:
                 metrics[metric_type] = float(item.get("value", 0.0) or 0)
@@ -149,7 +158,6 @@ class FinMindAdapter(MarketDataProvider):
             "eps": metrics.get("EPS", 0.0),
         }
 
-        fs_date = next((item.get("date") for item in fs_data if item.get("date")), None)
         if fs_date and len(str(fs_date)) >= 7:
             try:
                 parts = str(fs_date)[:10].split("-")
@@ -178,9 +186,14 @@ class FinMindAdapter(MarketDataProvider):
 
         history: List[Dict[str, Any]] = []
         prev_cum: Dict[str, float] = {}
+        prev_year: Optional[str] = None
         for d in sorted(by_date):
             cum = by_date[d]
             parts = d.split("-")
+            year = parts[0]
+            if year != prev_year:
+                prev_cum = {}
+                prev_year = year
             try:
                 period = f"{int(parts[0])}Q{(int(parts[1]) - 1) // 3 + 1}"
             except (ValueError, IndexError):
