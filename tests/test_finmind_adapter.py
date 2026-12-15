@@ -87,10 +87,6 @@ class TestFinMindAdapter(unittest.TestCase):
         self.assertEqual(prices[0]["close"], 1015.0)
         self.assertEqual(prices[0]["volume"], 30000000)
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_fs_history_cumulative_to_single_quarter(self):
         fs = [
             {"date": "2025-03-31", "type": "Revenue", "value": 100},
@@ -102,3 +98,20 @@ if __name__ == "__main__":
         hist = self.adapter._fs_history(fs)
         self.assertEqual([h["revenue"] for h in hist], [100, 100, 100, 100, 150])
         self.assertEqual(hist[-1]["period"], "2026Q1")
+
+    def test_normalize_fs_uses_latest_quarter_and_matching_label(self):
+        fs = [
+            {"date": "2025-12-31", "type": "Revenue", "value": 400},
+            {"date": "2025-12-31", "type": "OperatingExpenses", "value": 50},
+            {"date": "2026-03-31", "type": "Revenue", "value": 150},
+        ]
+        res = self.adapter._normalize_fs(fs)
+        self.assertEqual(res["date"], "2026-03-31")
+        self.assertEqual(res["period"], "2026Q1")
+        self.assertEqual(res["period_type"], "單季")
+        self.assertEqual(res["revenue"], 150.0)
+        self.assertEqual(res["operating_expenses"], 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
