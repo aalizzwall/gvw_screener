@@ -755,6 +755,62 @@ class TestAIProviderPreferenceStore(unittest.TestCase):
         self.assertIn("openai/gpt-4o", skip_models)
         self.assertIn("openai/gpt-4o-mini", skip_models)
 
+    def test_call_llm_chain_uses_store_local_base_url(self):
+        store = Mock()
+        store.get_chain.return_value = ["local/active"]
+        store.get_local_base_url.return_value = "http://192.168.1.88:1234/v1"
+
+        mock_resp = Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"choices": [{"message": {"content": "ok-local"}}]}
+
+        with patch("src.analysis.ai_analyst.LOCAL_AI_BASE_URL", ""), \
+             patch("src.analysis.ai_analyst.LOCAL_AI_API_KEY", "lm-studio"), \
+             patch("src.analysis.ai_analyst.get_intra_provider_pool", return_value=["active"]), \
+             patch("src.analysis.ai_analyst._resolve_model", return_value="qwen-local"), \
+             patch("src.analysis.ai_analyst.requests.post", return_value=mock_resp) as mock_post:
+            result = call_llm_chain(
+                store,
+                [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}],
+                max_tokens=128,
+            )
+
+        self.assertEqual(result, "ok-local")
+        mock_post.assert_called_once()
+        self.assertEqual(
+            mock_post.call_args.args[0],
+            "http://192.168.1.88:1234/v1/chat/completions",
+        )
+        self.assertEqual(
+            mock_post.call_args.kwargs["json"]["messages"],
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}],
+        )
+
+    def test_call_llm_chain_folds_system_role_for_gemma(self):
+        store = Mock()
+        store.get_chain.return_value = ["gemma/gemma-3-27b-it"]
+        store.get_local_base_url.return_value = ""
+
+        mock_resp = Mock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"choices": [{"message": {"content": "ok-gemma"}}]}
+
+        original_messages = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "hi"},
+        ]
+
+        with patch("src.analysis.ai_analyst._provider_key", return_value="gm-key"), \
+             patch("src.analysis.ai_analyst.get_intra_provider_pool", return_value=["gemma-3-27b-it"]), \
+             patch("src.analysis.ai_analyst.requests.post", return_value=mock_resp) as mock_post:
+            result = call_llm_chain(store, original_messages, max_tokens=128)
+
+        self.assertEqual(result, "ok-gemma")
+        mock_post.assert_called_once()
+        sent_messages = mock_post.call_args.kwargs["json"]["messages"]
+        self.assertEqual(sent_messages, [{"role": "user", "content": "sys\n\nhi"}])
+        self.assertEqual(original_messages[0]["role"], "system")
+
     def test_get_macro_context_extracts_taiex_from_twse_stats(self):
         from src.analysis.ai_analyst import _get_macro_context
 

@@ -853,6 +853,27 @@ def check_providers(chain: Optional[List[str]] = None) -> List[Dict[str, Any]]:
     return results
 
 
+def _normalize_messages(name: str, messages: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Fold system messages into user content for providers that reject role='system'."""
+    if _PROVIDERS[name]["supports_system_role"]:
+        return messages
+
+    system_parts = [m.get("content", "") for m in messages if m.get("role") == "system" and m.get("content")]
+    non_system = [dict(m) for m in messages if m.get("role") != "system"]
+    if not system_parts:
+        return non_system
+
+    sys_prefix = "\n\n".join(system_parts)
+    for msg in non_system:
+        if msg.get("role") == "user":
+            existing = msg.get("content", "")
+            msg["content"] = f"{sys_prefix}\n\n{existing}" if existing else sys_prefix
+            return non_system
+
+    non_system.insert(0, {"role": "user", "content": sys_prefix})
+    return non_system
+
+
 def call_llm_chain(
     store: Any,
     messages: List[Dict[str, str]],
@@ -871,6 +892,8 @@ def call_llm_chain(
         if not key:
             continue
 
+        endpoint = get_endpoint_url(name, local_url)
+        provider_messages = _normalize_messages(name, messages)
         pool = get_intra_provider_pool(name, key, local_base_url=local_url, preferred_model=model)
         for cand_model in pool:
             model_key = f"{name}/{cand_model}"
@@ -878,7 +901,9 @@ def call_llm_chain(
                 continue
             try:
                 actual_model = _resolve_model(name, cand_model, local_base_url=local_url)
-                return _request_completion(name, key, actual_model, messages, max_tokens=max_tokens)
+                return _request_completion(
+                    name, key, actual_model, provider_messages, max_tokens=max_tokens, url=endpoint
+                )
             except Exception as e:
                 logger.warning("LLM chain call failed with %s/%s: %s", name, cand_model, e)
                 if skip_models is not None:
