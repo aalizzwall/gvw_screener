@@ -59,6 +59,19 @@ class TestBotAndScheduler(unittest.TestCase):
         # Owner receives same clean keyboard layout as regular users (with AI analysis enabled)
         self.assertEqual(post.call_args.kwargs["json"]["reply_markup"], REPLY_KEYBOARD)
 
+    def test_send_message_multi_chunk_omits_null_reply_markup(self):
+        bot = TelegramBotHandler(token="test-token")
+        response = Mock(status_code=200)
+
+        with patch("gvw_bot.bot_handler.requests.post", return_value=response) as post:
+            self.assertTrue(bot.send_message(123, "A" * 4000))
+
+        self.assertEqual(post.call_count, 2)
+        first_payload = post.call_args_list[0].kwargs["json"]
+        second_payload = post.call_args_list[1].kwargs["json"]
+        self.assertNotIn("reply_markup", first_payload)
+        self.assertEqual(second_payload["reply_markup"], PUBLIC_REPLY_KEYBOARD)
+
     def test_command_menu_limits_system_commands_to_owner(self):
         bot = TelegramBotHandler(token="test-token", owner_user_id="123")
         response = Mock()
