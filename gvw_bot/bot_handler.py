@@ -247,12 +247,13 @@ class TelegramBotHandler:
                 if idx == len(chunks) - 1
                 else None
             )
-            payload = {
+            payload: Dict[str, Any] = {
                 "chat_id": chat_id,
                 "text": chunk,
                 "parse_mode": parse_mode,
-                "reply_markup": markup,
             }
+            if markup is not None:
+                payload["reply_markup"] = markup
             try:
                 r = requests.post(url, json=payload, timeout=20)
                 if r.status_code != 200:
