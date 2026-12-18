@@ -534,6 +534,16 @@ def _strip_thinking_blocks(text: str) -> str:
     return cleaned.strip()
 
 
+def _redact_api_key(text: str, key: str = "") -> str:
+    """Redact API keys from exception/log strings, including URL key= query parameters."""
+    if not text:
+        return text
+    redacted = re.sub(r"([?&]key=)[^&\s'\"]+", r"\1[REDACTED]", text)
+    if key and key in redacted:
+        redacted = redacted.replace(key, "[REDACTED]")
+    return redacted
+
+
 def _request_gemini_native(
     key: str,
     model: str,
@@ -542,7 +552,7 @@ def _request_gemini_native(
     timeout: int = 45,
 ) -> str:
     clean_model = model.replace("models/", "")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent?key={key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
 
     contents = []
     system_instruction = None
@@ -568,7 +578,12 @@ def _request_gemini_native(
     if system_instruction:
         payload["systemInstruction"] = system_instruction
 
-    resp = requests.post(url, json=payload, timeout=timeout)
+    resp = requests.post(
+        url,
+        headers={"x-goog-api-key": key},
+        json=payload,
+        timeout=timeout,
+    )
     resp.raise_for_status()
     data = resp.json()
     candidates = data.get("candidates", [])
@@ -905,7 +920,12 @@ def call_llm_chain(
                     name, key, actual_model, provider_messages, max_tokens=max_tokens, url=endpoint
                 )
             except Exception as e:
-                logger.warning("LLM chain call failed with %s/%s: %s", name, cand_model, e)
+                logger.warning(
+                    "LLM chain call failed with %s/%s: %s",
+                    name,
+                    cand_model,
+                    _redact_api_key(str(e), key),
+                )
                 if skip_models is not None:
                     skip_models.add(model_key)
                 status = getattr(getattr(e, "response", None), "status_code", None)

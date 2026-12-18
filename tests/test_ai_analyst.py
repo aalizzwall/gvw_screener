@@ -839,6 +839,53 @@ class TestAIProviderPreferenceStore(unittest.TestCase):
             self.assertEqual(macro["change"], "-148.27 (-0.64%)")
             self.assertEqual(macro["as_of"], "1151210")
 
+    def test_gemini_native_uses_header_and_does_not_leak_key_in_logs(self):
+        store = Mock()
+        store.get_chain.return_value = ["gemma/gemini-2.5-flash"]
+        store.get_local_base_url.return_value = ""
+        secret_key = "secret-gemini-api-key-123"
+
+        def fake_post(url, **kwargs):
+            if "openai" in url:
+                return Mock(status_code=404)
+            resp = requests.Response()
+            resp.status_code = 429
+            resp.reason = "Too Many Requests"
+            resp.url = url
+            return resp
+
+        with patch("src.analysis.ai_analyst._provider_key", return_value=secret_key), \
+             patch("src.analysis.ai_analyst.get_intra_provider_pool", return_value=["gemini-2.5-flash"]), \
+             patch("src.analysis.ai_analyst.requests.post", side_effect=fake_post) as mock_post:
+            with self.assertLogs("src.analysis.ai_analyst", level="WARNING") as cm:
+                with self.assertRaises(RuntimeError):
+                    call_llm_chain(store, [{"role": "user", "content": "ping"}], max_tokens=128)
+
+        self.assertEqual(mock_post.call_count, 2)
+        native_call = mock_post.call_args_list[1]
+        self.assertNotIn(secret_key, native_call.args[0])
+        self.assertEqual(native_call.kwargs["headers"]["x-goog-api-key"], secret_key)
+        self.assertNotIn(secret_key, "\n".join(cm.output))
+
+    def test_call_llm_chain_redacts_key_query_param_from_exception_logs(self):
+        store = Mock()
+        store.get_chain.return_value = ["gemma/gemini-2.5-flash"]
+        store.get_local_base_url.return_value = ""
+
+        err = requests.HTTPError(
+            "500 Server Error for url: https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=leaked-query-secret&alt=json"
+        )
+        with patch("src.analysis.ai_analyst._provider_key", return_value="gm-key"), \
+             patch("src.analysis.ai_analyst.get_intra_provider_pool", return_value=["gemini-2.5-flash"]), \
+             patch("src.analysis.ai_analyst._request_completion", side_effect=err):
+            with self.assertLogs("src.analysis.ai_analyst", level="WARNING") as cm:
+                with self.assertRaises(RuntimeError):
+                    call_llm_chain(store, [{"role": "user", "content": "ping"}], max_tokens=128)
+
+        logs = "\n".join(cm.output)
+        self.assertNotIn("leaked-query-secret", logs)
+        self.assertIn("[REDACTED]", logs)
+
 
 if __name__ == "__main__":
     unittest.main()
