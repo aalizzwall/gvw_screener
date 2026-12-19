@@ -751,6 +751,12 @@ class TestBotAndScheduler(unittest.TestCase):
         job.is_running = True
         self.assertFalse(job.should_run(now))
 
+    def _wait_for_job_completion(self, job: ScheduledJob, timeout: float = 2.0) -> None:
+        """Wait until an async scheduled job clears its running flag or timeout expires."""
+        deadline = time.monotonic() + timeout
+        while job.is_running and time.monotonic() < deadline:
+            time.sleep(0.005)
+
     def test_trigger_job_async_execution(self):
         scheduler = GVWScheduler(heartbeat_mgr=self.hb)
         executed = threading.Event()
@@ -763,7 +769,7 @@ class TestBotAndScheduler(unittest.TestCase):
         self.assertTrue(triggered)
         self.assertTrue(executed.wait(timeout=2.0))
         # Small wait for thread to finish finally block
-        time.sleep(0.05)
+        self._wait_for_job_completion(job)
         self.assertFalse(job.is_running)
         self.assertIsNotNone(job.last_run)
 
@@ -779,7 +785,7 @@ class TestBotAndScheduler(unittest.TestCase):
         triggered = scheduler.trigger_job_async(job)
         self.assertTrue(triggered)
         self.assertTrue(failed.wait(timeout=2.0))
-        time.sleep(0.05)
+        self._wait_for_job_completion(job)
         self.assertFalse(job.is_running)
         self.assertEqual(self.hb.jobs_status["failing_job"]["status"], "error")
 
