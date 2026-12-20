@@ -845,6 +845,24 @@ class AdaptiveCollectionCycleTests(unittest.TestCase):
 
         self.assertEqual(factory.stock_calls, 2)
 
+    def test_collection_cycle_force_retries_tickers_in_retry_after_cooldown(self):
+        state = FakeState(universe={"2330": "台積電"})
+        state.health = {
+            "2330": {
+                "status": "degraded",
+                "failures": 1,
+                "retry_after": (datetime.now() + timedelta(hours=1)).isoformat(),
+            }
+        }
+        factory = FakeFactory(None, [])
+        orchestrator = self._make_orchestrator(state, factory)
+
+        orchestrator.run_collection_cycle(batch_ratio=1.0)
+        self.assertEqual(factory.stock_calls, 0)
+
+        orchestrator.run_collection_cycle(batch_ratio=1.0, force=True)
+        self.assertEqual(factory.stock_calls, 1)
+
     def test_update_stock_preserves_and_merges_financial_history(self):
         state = FakeState(
             universe={"2330": "台積電"},

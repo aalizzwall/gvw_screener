@@ -359,7 +359,7 @@ class Orchestrator:
             if not force and health.get('status') == 'dead':
                 continue
             retry_after = health.get('retry_after')
-            if retry_after and self._parse_timestamp(retry_after) > datetime.now():
+            if not force and retry_after and self._parse_timestamp(retry_after) > datetime.now():
                 continue
             target_batch.append(t)
 
