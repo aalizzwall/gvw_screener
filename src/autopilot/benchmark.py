@@ -1,4 +1,5 @@
 """TAIEX benchmark series used to turn raw pick returns into excess returns."""
+from datetime import datetime
 import json
 import logging
 import os
@@ -42,8 +43,25 @@ class BenchmarkSeries:
         os.replace(tmp, self.path)
 
     def ingest_market_index(self, market_index: Dict[str, Any]) -> bool:
-        """Pick today's TAIEX close out of the TWSE index snapshot."""
-        for row in (market_index or {}).get("stats", []):
+        """Pick today's TAIEX close out of the TWSE index snapshot or fallback dict."""
+        stats = (market_index or {}).get("stats")
+        if isinstance(stats, dict):
+            raw_day = stats.get("date") or stats.get("updated_at") or ""
+            day = str(raw_day).strip()[:10]
+            try:
+                datetime.strptime(day, "%Y-%m-%d")
+                close = float(stats.get("price") or 0)
+            except (TypeError, ValueError):
+                return False
+            if close > 0:
+                self.closes[day] = close
+                return True
+            return False
+        if not isinstance(stats, list):
+            return False
+        for row in stats:
+            if not isinstance(row, dict):
+                continue
             if row.get("指數") == TAIEX_NAME:
                 day = _roc_to_iso(row.get("日期", ""))
                 try:
