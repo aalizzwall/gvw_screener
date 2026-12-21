@@ -79,6 +79,21 @@ class TestLedger(unittest.TestCase):
         self.assertIsNone(b.ret("2026-10-22", "2026-12-01"))
         self.assertFalse(b.ingest_market_index({}))
 
+    def test_benchmark_ingests_fallback_dict_formats(self):
+        from src.autopilot.benchmark import BenchmarkSeries
+
+        b = BenchmarkSeries(path=os.path.join(self.tmp.name, "b_fallback.json"))
+        finmind_snap = {"stats": {"index_ticker": "TWII", "date": "2026-10-22", "price": 23100.5}}
+        self.assertTrue(b.ingest_market_index(finmind_snap))
+        self.assertEqual(b.closes["2026-10-22"], 23100.5)
+
+        yahoo_snap = {"stats": {"ticker": "TWII", "price": 23250.25, "updated_at": "2026-10-23"}}
+        self.assertTrue(b.ingest_market_index(yahoo_snap))
+        self.assertEqual(b.closes["2026-10-23"], 23250.25)
+
+        self.assertFalse(b.ingest_market_index({"stats": {}}))
+        self.assertFalse(b.ingest_market_index({"stats": None}))
+
     def test_propose_weights_needs_samples(self):
         self.ledger.record(self.ranks, as_of="2026-10-05")
         self.ledger.evaluate()
