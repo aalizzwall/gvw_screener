@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 from src.analysis.ranker import DEFAULT_SCORE_WEIGHTS, load_score_weights
 from src.autopilot.ledger import RecommendationLedger
 from src.autopilot.pilot import AutoPilot
+from src.diagnostics.doctor import GVWDoctor
 from src.state.state_manager import StateManager
 
 
@@ -122,7 +123,7 @@ class TestAutoPilot(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.state = StateManager(data_dir=os.path.join(self.tmp.name, "data"))
-        self.doctor = MagicMock()
+        self.doctor = MagicMock(spec=GVWDoctor)
         self.orch = MagicMock()
         self.rank = MagicMock(return_value={"data": []})
         self.notify = MagicMock(return_value=True)
@@ -278,6 +279,13 @@ class TestAutoPilot(unittest.TestCase):
         self.assertIn("已修復：Issue #99", self.notify.call_args_list[-1].args[0])
         self.assertEqual(self.notify.call_args_list[-1].kwargs.get("chat_id"), "100")
         self.assertEqual(self.pilot.feedback_store.reports_with_status("fixed")[0]["id"], 1)
+
+    def test_doctor_check_open_issues_delegates_to_github_auditor(self):
+        doctor = GVWDoctor(data_dir=self.tmp.name, logs_dir=self.tmp.name)
+        expected = [{"number": 166, "title": "test issue"}]
+        with patch("src.diagnostics.github_auditor.GitHubAuditor.check_open_issues", return_value=expected) as mock_check:
+            self.assertEqual(doctor.check_open_issues(), expected)
+            mock_check.assert_called_once_with()
 
     def test_triage_feedback_uses_autonomous_agent_decision_when_available(self):
         self.pilot.feedback_store.add_report(
