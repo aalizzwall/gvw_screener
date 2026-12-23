@@ -12,6 +12,7 @@ import requests
 from src.config import DATA_DIR, LOGS_DIR, BASE_DIR
 from src.state.ai_provider import AIProviderPreferenceStore
 from src.analysis.ai_analyst import check_providers
+from src.diagnostics.github_auditor import GitHubAuditor
 from gvw_bot.heartbeat import HeartbeatManager
 
 logger = logging.getLogger("gvw.doctor")
@@ -352,6 +353,10 @@ class GVWDoctor:
     # ---------------------------------------------------------
     # 7. Auto GitHub Issue Reporting
     # ---------------------------------------------------------
+    def check_open_issues(self) -> List[Dict[str, Any]]:
+        """Returns open GitHub issues by delegating to GitHubAuditor."""
+        return GitHubAuditor().check_open_issues()
+
     def report_unresolved_issue(
         self,
         title: str,
