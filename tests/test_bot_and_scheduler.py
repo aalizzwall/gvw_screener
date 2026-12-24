@@ -555,6 +555,12 @@ class TestBotAndScheduler(unittest.TestCase):
         self.assertEqual(provider_store.get_local_base_url(), "http://192.168.1.100:1234/v1")
         self.assertIn("僅限系統負責人", bot.send_message.call_args.args[1])
 
+    def test_ai_local_subcommand_invalid_url_sends_warning(self):
+        bot, _ = self._owner_bot_with_provider_store()
+
+        bot.handle_command(10, "/ai", "/ai local invalid-url", user_id=10)
+        self.assertIn("⚠️", bot.send_message.call_args.args[1])
+
     def test_non_owner_cannot_run_update(self):
         bot = TelegramBotHandler(token="test-token", owner_user_id="10")
         bot.send_message = Mock()

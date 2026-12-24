@@ -594,6 +594,8 @@ class TelegramBotHandler:
                     reply_markup={"inline_keyboard": buttons},
                     user_id=user_id,
                 )
+            elif args[0].lower() == "local" and len(args) > 1:
+                self.handle_command(chat_id, "/ai_local", f"/ai_local {args[1]}", user_id=user_id)
             elif args[0].lower() in AI_POLICIES:
                 policy = args[0].lower()
                 self.ai_provider_store.set_policy(policy)
@@ -610,12 +612,6 @@ class TelegramBotHandler:
                 self.send_message(chat_id, self._run_ai_check())
             elif args[0].lower() == "models":
                 self._render_ai_models(chat_id)
-            elif args[0].lower() == "local":
-                if len(args) > 1:
-                    new_url = self.ai_provider_store.set_local_base_url(args[1])
-                    self.send_message(chat_id, f"✅ 地端 LM-Studio 端點已更新為：<code>{html.escape(new_url)}</code>")
-                else:
-                    self.handle_command(chat_id, "/ai_local", "/ai_local", user_id=user_id)
             elif args[0].lower() == "set":
                 self.send_message(chat_id, self._update_ai_chain("/ai_set", args[1:]))
             else:
