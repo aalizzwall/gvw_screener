@@ -1,5 +1,6 @@
-import time
 import logging
+import re
+import time
 import requests
 from typing import Dict, List, Optional, Tuple
 
@@ -119,6 +120,16 @@ def _filter_and_rank_models(provider: str, discovered_ids: List[str]) -> List[st
     return ranked
 
 
+def _redact_api_key(text: str, key: str = "") -> str:
+    """Redact API keys from exception/log strings, including URL key= query parameters."""
+    if not text:
+        return text
+    redacted = re.sub(r"([?&]key=)[^&\s'\"]+", r"\1[REDACTED]", text)
+    if key and key in redacted:
+        redacted = redacted.replace(key, "[REDACTED]")
+    return redacted
+
+
 def probe_available_models(
     provider: str,
     key: str,
@@ -171,8 +182,12 @@ def probe_available_models(
                 ]
             else:
                 # Attempt 2: Google native models endpoint
-                native_url = f"https://generativelanguage.googleapis.com/v1beta/models?key={key}"
-                resp2 = requests.get(native_url, timeout=timeout)
+                native_url = "https://generativelanguage.googleapis.com/v1beta/models"
+                resp2 = requests.get(
+                    native_url,
+                    headers={"x-goog-api-key": key},
+                    timeout=timeout,
+                )
                 if resp2.status_code in (400, 401, 403):
                     res = (False, [], f"HTTP {resp2.status_code} (API Key 無效或權限不足)")
                     _PROBE_CACHE[cache_key] = (now, res[0], res[1], res[2])
@@ -205,12 +220,12 @@ def probe_available_models(
     except requests.exceptions.RequestException as e:
         status = getattr(getattr(e, "response", None), "status_code", None)
         detail = f"HTTP {status}" if status else type(e).__name__
-        logger.debug(f"Probing {provider} models failed: {detail} ({e})")
+        logger.debug(f"Probing {provider} models failed: {detail} ({_redact_api_key(str(e), key)})")
         res = (False, [], f"探測連線失敗 ({detail})")
         _PROBE_CACHE[cache_key] = (now, res[0], res[1], res[2])
         return res
     except Exception as e:
-        logger.debug(f"Error parsing models for {provider}: {e}")
+        logger.debug(f"Error parsing models for {provider}: {_redact_api_key(str(e), key)}")
         res = (False, [], f"解析失敗: {type(e).__name__}")
         _PROBE_CACHE[cache_key] = (now, res[0], res[1], res[2])
         return res

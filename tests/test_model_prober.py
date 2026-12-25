@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import Mock, patch
 
+import requests
+
 from src.analysis.model_prober import (
     _PROBE_CACHE,
     _filter_and_rank_models,
@@ -130,6 +132,34 @@ class TestModelProber(unittest.TestCase):
         ok, models, detail = probe_available_models("gemma", "gm-test", force_refresh=True)
         self.assertTrue(ok)
         self.assertEqual(models, ["gemini-1.5-flash", "gemini-2.0-flash"])
+        native_call = mock_get.call_args_list[1]
+        self.assertEqual(native_call.args[0], "https://generativelanguage.googleapis.com/v1beta/models")
+        self.assertNotIn("gm-test", native_call.args[0])
+        self.assertEqual(native_call.kwargs.get("headers"), {"x-goog-api-key": "gm-test"})
+
+    @patch("src.analysis.model_prober.requests.get")
+    def test_probe_gemma_native_fallback_redacts_key_on_request_exception(self, mock_get):
+        secret = "AIzaSyTestSecretKey12345"
+        resp1 = Mock(status_code=404)
+        resp2 = Mock(status_code=500)
+        resp2.raise_for_status.side_effect = requests.exceptions.HTTPError(
+            f"500 Server Error for url: https://generativelanguage.googleapis.com/v1beta/models?key={secret}",
+            response=resp2,
+        )
+        mock_get.side_effect = [resp1, resp2]
+
+        with self.assertLogs("gvw.ai.prober", level="DEBUG") as cm:
+            ok, models, detail = probe_available_models("gemma", secret, force_refresh=True)
+
+        self.assertFalse(ok)
+        self.assertEqual(models, [])
+        self.assertIn("HTTP 500", detail)
+        log_output = "\n".join(cm.output)
+        self.assertNotIn(secret, log_output)
+        self.assertIn("[REDACTED]", log_output)
+        native_call = mock_get.call_args_list[1]
+        self.assertNotIn(secret, native_call.args[0])
+        self.assertEqual(native_call.kwargs.get("headers"), {"x-goog-api-key": secret})
 
     @patch("src.analysis.model_prober.requests.get")
     def test_probe_local_success(self, mock_get):
