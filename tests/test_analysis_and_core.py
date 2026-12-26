@@ -5,7 +5,7 @@ import pandas as pd
 import numpy as np
 from src.core.orchestrator import Orchestrator
 from src.core.scoring_strategy import calculate_quality_score
-from src.analysis.intraday import run_intraday_monitoring
+from src.analysis.intraday import check_kline_status_from_df, run_intraday_monitoring
 from src.analysis.ranker import (
     calculate_momentum_score,
     calculate_trend_score,
@@ -82,6 +82,31 @@ class TestAnalysisAndCore(unittest.TestCase):
                 run_intraday_monitoring(state, factory)
 
         self.assertEqual(factory.fetch_price_history.call_count, 30)
+
+    def test_check_kline_status_from_df_missing_columns_or_non_numeric(self):
+        missing_close = pd.DataFrame({'volume': [100] * 25})
+        self.assertEqual(check_kline_status_from_df(missing_close), "NO_SIGNAL")
+
+        missing_volume = pd.DataFrame({'close': [100.0] * 25})
+        self.assertEqual(check_kline_status_from_df(missing_volume), "NO_SIGNAL")
+
+        non_numeric = pd.DataFrame({
+            'close': ['bad'] * 5 + [100.0] * 16,
+            'volume': [100] * 21,
+        })
+        self.assertEqual(check_kline_status_from_df(non_numeric), "NO_SIGNAL")
+
+    def test_intraday_skips_save_ranks_when_empty(self):
+        state = Mock()
+        state.get_ranks.return_value = {'data': []}
+        factory = Mock()
+
+        with TemporaryDirectory() as temp_dir:
+            with patch('src.analysis.intraday.SIGNAL_CACHE_FILE', f'{temp_dir}/signals.json'):
+                alerts = run_intraday_monitoring(state, factory)
+
+        self.assertEqual(alerts, [])
+        state.save_ranks.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
