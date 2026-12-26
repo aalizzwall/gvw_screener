@@ -23,11 +23,26 @@ def check_kline_status_from_df(df: pd.DataFrame) -> str:
         return "NO_SIGNAL"
 
     if isinstance(df.columns, pd.MultiIndex):
+        df = df.copy()
         df.columns = df.columns.get_level_values(0)
 
-    vol_col = 'volume' if 'volume' in df.columns else ('Trading_Volume' if 'Trading_Volume' in df.columns else 'Volume')
-    close = df['close'] if 'close' in df.columns else df['Close']
-    vol = df[vol_col]
+    close_col = 'close' if 'close' in df.columns else ('Close' if 'Close' in df.columns else None)
+    vol_col = (
+        'volume' if 'volume' in df.columns
+        else ('Trading_Volume' if 'Trading_Volume' in df.columns else ('Volume' if 'Volume' in df.columns else None))
+    )
+    if close_col is None or vol_col is None:
+        return "NO_SIGNAL"
+
+    numeric_df = pd.DataFrame({
+        'close': pd.to_numeric(df[close_col], errors='coerce'),
+        'vol': pd.to_numeric(df[vol_col], errors='coerce'),
+    }).dropna()
+    if len(numeric_df) < 21:
+        return "NO_SIGNAL"
+
+    close = numeric_df['close']
+    vol = numeric_df['vol']
 
     avg_vol_20 = vol.tail(20).mean()
     avg_vol_5 = vol.tail(5).mean()
@@ -69,6 +84,9 @@ def run_intraday_monitoring(
     full_report = state.get_ranks()
 
     all_data = full_report.get('data', [])
+    if not all_data:
+        logger.info("No rank data available for intraday monitoring.")
+        return []
     candidates = sorted(
         all_data,
         key=lambda x: x.get('final_score', 0),
