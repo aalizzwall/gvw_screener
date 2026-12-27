@@ -128,23 +128,31 @@ class FinMindAdapter(MarketDataProvider):
             "updated_at": datetime.now().isoformat(),
         }
 
-    def _normalize_fs(self, fs_data: List[Dict[str, Any]]) -> Dict[str, Any]:
-        if not fs_data:
-            return {}
-        dated_items = [(str(item.get("date"))[:10], item) for item in fs_data if item.get("date")]
+    @staticmethod
+    def _extract_latest_metrics(
+        items: List[Dict[str, Any]],
+    ) -> tuple[Dict[str, float], Optional[Any]]:
+        """Filter rows to the latest date (or all rows if undated) and extract metric values."""
+        dated_items = [(str(item.get("date"))[:10], item) for item in items if item.get("date")]
         if dated_items:
             latest_date = max(d for d, _ in dated_items)
             target_items = [item for d, item in dated_items if d == latest_date]
-            fs_date = next(item.get("date") for d, item in dated_items if d == latest_date)
+            raw_date = next(item.get("date") for d, item in dated_items if d == latest_date)
         else:
-            target_items = fs_data
-            fs_date = None
+            target_items = items
+            raw_date = None
 
         metrics: Dict[str, float] = {}
         for item in target_items:
             metric_type = item.get("type")
             if metric_type:
                 metrics[metric_type] = float(item.get("value", 0.0) or 0)
+        return metrics, raw_date
+
+    def _normalize_fs(self, fs_data: List[Dict[str, Any]]) -> Dict[str, Any]:
+        if not fs_data:
+            return {}
+        metrics, fs_date = self._extract_latest_metrics(fs_data)
 
         res = {
             "revenue": metrics.get("Revenue", 0.0),
@@ -211,11 +219,7 @@ class FinMindAdapter(MarketDataProvider):
     def _normalize_bs(self, bs_data: List[Dict[str, Any]]) -> Dict[str, Any]:
         if not bs_data:
             return {}
-        metrics: Dict[str, float] = {}
-        for item in bs_data:
-            metric_type = item.get("type")
-            if metric_type:
-                metrics[metric_type] = float(item.get("value", 0.0) or 0)
+        metrics, _ = self._extract_latest_metrics(bs_data)
 
         return {
             "total_assets": metrics.get("TotalAssets", 0.0),
