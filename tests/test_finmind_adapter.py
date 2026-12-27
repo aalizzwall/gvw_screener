@@ -112,6 +112,32 @@ class TestFinMindAdapter(unittest.TestCase):
         self.assertEqual(res["revenue"], 150.0)
         self.assertEqual(res["operating_expenses"], 0.0)
 
+    def test_normalize_bs_uses_latest_date_oldest_first(self):
+        bs = [
+            {"date": "2025-12-31", "type": "TotalAssets", "value": 1000},
+            {"date": "2025-12-31", "type": "Liabilities", "value": 400},
+            {"date": "2025-12-31", "type": "Equity", "value": 600},
+            {"date": "2026-03-31", "type": "TotalAssets", "value": 1200},
+            {"date": "2026-03-31", "type": "Equity", "value": 800},
+        ]
+        res = self.adapter._normalize_bs(bs)
+        self.assertEqual(res["total_assets"], 1200.0)
+        self.assertEqual(res["total_liabilities"], 0.0)
+        self.assertEqual(res["total_equity"], 800.0)
+
+    def test_normalize_bs_uses_latest_date_newest_first(self):
+        bs = [
+            {"date": "2026-03-31", "type": "TotalAssets", "value": 1200},
+            {"date": "2026-03-31", "type": "Equity", "value": 800},
+            {"date": "2025-12-31", "type": "TotalAssets", "value": 1000},
+            {"date": "2025-12-31", "type": "Liabilities", "value": 400},
+            {"date": "2025-12-31", "type": "Equity", "value": 600},
+        ]
+        res = self.adapter._normalize_bs(bs)
+        self.assertEqual(res["total_assets"], 1200.0)
+        self.assertEqual(res["total_liabilities"], 0.0)
+        self.assertEqual(res["total_equity"], 800.0)
+
 
 if __name__ == "__main__":
     unittest.main()
