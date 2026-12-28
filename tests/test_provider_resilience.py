@@ -562,7 +562,7 @@ class ProviderResilienceTests(unittest.TestCase):
                 ranks=ranks, market_index={"vix": {"price": 18.4, "as_of": "2026-10-16"}}))
             without_vix = generate_daily_report(state_manager=FakeState(ranks=ranks))
 
-        self.assertIn("VIX 波動率</b>: <code>18.4</code>", with_vix)
+        self.assertIn("VIX 波動率</b>: <code>18.4</code>（<code>2026-10-16</code>）", with_vix)
         self.assertNotIn("VIX", without_vix)
 
     def test_yahoo_fetch_sends_browser_user_agent(self):

@@ -542,6 +542,22 @@ class TestValuationServiceAndIntegration(unittest.TestCase):
             self.assertEqual(fin["yield"], 0.9)
             self.assertEqual(fin["roe"], 20.0)
 
+    def test_report_engine_financials_handles_none_values(self):
+        state = StateManager(data_dir=tempfile.mkdtemp())
+        state.save_stock_data("2330", {
+            "ticker": "2330",
+            "basic_info": {"name": "台積電", "roe": None, "pe": 20.0, "pb": 2.0, "yield": 3.0},
+            "financials": {
+                "income_statement": {"net_income": None},
+                "balance_sheet": {"total_equity": None},
+            },
+        })
+        fin = get_financials("2330", state_manager=state)
+        self.assertEqual(fin["roe"], 0.0)
+        self.assertEqual(fin["pb"], 2.0)
+        self.assertEqual(fin["pe"], 20.0)
+        self.assertEqual(fin["yield"], 3.0)
+
     def test_ai_snapshot_handles_valuation_and_loss(self):
         temp_dir = tempfile.mkdtemp()
         state = StateManager(data_dir=temp_dir)

@@ -42,9 +42,9 @@ def get_financials(ticker: str, state_manager: Optional[StateManager] = None) ->
     # Extract ROE
     pl = financials.get('income_statement', {})
     bs = financials.get('balance_sheet', {})
-    net_income = float(pl.get('net_income', 0))
-    equity = float(bs.get('total_equity', 0))
-    roe = (net_income / equity * 100.0) if equity > 0 else float(basic_info.get('roe', 0))
+    net_income = float(pl.get('net_income', 0) or 0)
+    equity = float(bs.get('total_equity', 0) or 0)
+    roe = (net_income / equity * 100.0) if equity > 0 else float(basic_info.get('roe', 0) or 0)
 
     pb = float(basic_info.get('pb', 0) or basic_info.get('price_to_book', 0))
     pe = float(basic_info.get('pe', 0) or basic_info.get('trailing_pe', 0))
@@ -102,7 +102,7 @@ def generate_daily_report(state_manager: Optional[StateManager] = None) -> str:
     ]
     vix = (state.get_market_index() or {}).get("vix")
     if vix:
-        lines.append(f"🌍 <b>VIX 波動率</b>: <code>{vix['price']:.1f}</code>（<code>{vix.get('as_of', '未知')}</code>\n")
+        lines.append(f"🌍 <b>VIX 波動率</b>: <code>{vix['price']:.1f}</code>（<code>{vix.get('as_of', '未知')}</code>）\n")
     lines.append("🚨 <b>強烈買入訊號 (K-line Verified)</b>\n")
 
     if not strong_signals:
