@@ -74,7 +74,7 @@ def fetch_ipo_alerts(store_path: Optional[str] = None) -> List[Dict[str, Any]]:
         if len(data) < 3:
             continue
         code, name, kind = data[0], data[1], data[2]
-        if not code or not any(t in kind for t in IPO_TYPES):
+        if not code or not isinstance(kind, str) or not any(t in kind for t in IPO_TYPES):
             continue
         key = f"ipo_{code}"
         if key in alerted_set:
@@ -92,8 +92,13 @@ def fetch_ipo_alerts(store_path: Optional[str] = None) -> List[Dict[str, Any]]:
 
     if alerts:
         try:
-            with open(path, "w", encoding="utf-8") as f:
+            parent = os.path.dirname(path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            tmp_path = f"{path}.tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(sorted(set(alerted)), f, ensure_ascii=False)
+            os.replace(tmp_path, path)
         except Exception as e:
             logger.error(f"[IPO] failed to save {path}: {e}")
     return alerts
