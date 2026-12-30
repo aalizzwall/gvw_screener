@@ -48,14 +48,21 @@ class StateManager:
         return default
 
     def _save_json(self, path: str, data: Any):
+        tmp_path = f"{path}.tmp"
         try:
             parent = os.path.dirname(path)
             if parent:
                 os.makedirs(parent, exist_ok=True)
-            with open(path, 'w', encoding='utf-8') as f:
+            with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, path)
         except Exception as e:
             logger.error("Error saving JSON state (%s)", type(e).__name__)
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
     def get_stock_data(self, ticker: str) -> Dict[str, Any]:
         path = os.path.join(self.data_dir, f"{ticker}.json")

@@ -1,3 +1,4 @@
+import os
 import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -13,6 +14,7 @@ from src.analysis.ranker import (
 )
 from src.providers.factory import DataProviderFactory
 from src.providers.yahoo_adapter import TickerNotFoundError
+from src.state.state_manager import StateManager
 
 class TestAnalysisAndCore(unittest.TestCase):
 
@@ -107,6 +109,26 @@ class TestAnalysisAndCore(unittest.TestCase):
 
         self.assertEqual(alerts, [])
         state.save_ranks.assert_not_called()
+
+    def test_state_manager_save_json_atomic_preserves_original_on_error(self):
+        with TemporaryDirectory() as temp_dir:
+            state = StateManager(data_dir=temp_dir)
+            original = {"ticker": "2330", "price": 1000}
+            state.save_stock_data("2330", original)
+
+            def fail_mid_write(_data, fp, **_kwargs):
+                fp.write('{"partial":')
+                raise OSError("simulated write failure")
+
+            with patch("src.state.state_manager.json.dump", side_effect=fail_mid_write):
+                state.save_stock_data("2330", {"ticker": "2330", "price": 9999})
+
+            self.assertEqual(state.get_stock_data("2330"), original)
+            self.assertFalse(os.path.exists(os.path.join(temp_dir, "2330.json.tmp")))
+
+            updated = {"ticker": "2330", "price": 1050}
+            state.save_stock_data("2330", updated)
+            self.assertEqual(state.get_stock_data("2330"), updated)
 
 if __name__ == "__main__":
     unittest.main()
