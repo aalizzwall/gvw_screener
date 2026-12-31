@@ -65,14 +65,6 @@ BOT_COMMANDS = [
     {"command": "help", "description": "查看完整使用指南與指令說明"},
 ]
 
-PUBLIC_COMMANDS = [
-    {"command": "start", "description": "開始使用 / 叫出功能按鈕"},
-    {"command": "report", "description": "查看最新選股日報與 Top 10"},
-    {"command": "analyze", "description": "個股深度 AI 評估（需申請）"},
-    {"command": "feedback", "description": "回報上則異常回覆內容"},
-    {"command": "help", "description": "查看使用指南與指令說明"},
-]
-
 MENU_BUTTONS = {
     "🏆 Top 10 選股": "/report",
     "📊 選股報告 / Top 10": "/report",
@@ -453,7 +445,7 @@ class TelegramBotHandler:
             self.send_message(chat_id, "\n".join(lines))
 
         elif cmd == "/monitor":
-            self.send_message(chat_id, "🔍 正在掃描盤中 Top-20 標的即時信號...")
+            self.send_message(chat_id, "🔍 正在掃描盤中 Top-30 標的即時信號...")
             alerts = run_intraday_monitoring()
             if alerts:
                 for a in alerts:
