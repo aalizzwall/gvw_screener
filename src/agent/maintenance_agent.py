@@ -553,7 +553,15 @@ class MaintenanceAgent:
 
     def tool_clean_system_logs(self, max_size_mb: int = 20) -> Dict[str, Any]:
         """Vacuums systemd journals and rotates logs to free up /var/log space."""
-        clean_cmd = f"sudo journalctl --vacuum-size={max_size_mb}M 2>&1; sudo rm -f /var/log/*.1 /var/log/*.old 2>/dev/null; sudo logrotate /etc/logrotate.conf 2>&1; df -h /var/log"
+        if isinstance(max_size_mb, bool):
+            return {"success": False, "output": f"Invalid max_size_mb: {max_size_mb!r}"}
+        try:
+            parsed_mb = int(max_size_mb)
+        except (TypeError, ValueError, OverflowError):
+            return {"success": False, "output": f"Invalid max_size_mb: {max_size_mb!r}"}
+
+        safe_mb = max(1, min(parsed_mb, 500))
+        clean_cmd = f"sudo journalctl --vacuum-size={safe_mb}M 2>&1; sudo rm -f /var/log/*.1 /var/log/*.old 2>/dev/null; sudo logrotate /etc/logrotate.conf 2>&1; df -h /var/log"
         res = self.shell.bash(clean_cmd, timeout=30)
         return {
             "success": res.get("exit_code") == 0,

@@ -233,10 +233,30 @@ class TestMaintenanceAgent(unittest.TestCase):
         self.assertIn("is_critical", res)
 
     def test_tool_clean_system_logs(self):
-        with patch.object(self.agent.shell, "bash", return_value={"exit_code": 0, "stdout": "vacuumed"}):
+        with patch.object(self.agent.shell, "bash", return_value={"exit_code": 0, "stdout": "vacuumed"}) as mock_bash:
             res = self.agent.tool_clean_system_logs(max_size_mb=20)
             self.assertTrue(res["success"])
             self.assertEqual(res["output"], "vacuumed")
+            self.assertIn("--vacuum-size=20M", mock_bash.call_args[0][0])
+
+    def test_tool_clean_system_logs_clamps_bounds(self):
+        with patch.object(self.agent.shell, "bash", return_value={"exit_code": 0, "stdout": "ok"}) as mock_bash:
+            self.agent.tool_clean_system_logs(max_size_mb=-10)
+            self.assertIn("--vacuum-size=1M", mock_bash.call_args[0][0])
+
+            self.agent.tool_clean_system_logs(max_size_mb=9999)
+            self.assertIn("--vacuum-size=500M", mock_bash.call_args[0][0])
+
+            self.agent.tool_clean_system_logs(max_size_mb="30")
+            self.assertIn("--vacuum-size=30M", mock_bash.call_args[0][0])
+
+    def test_tool_clean_system_logs_rejects_invalid_and_injection_inputs(self):
+        for bad_value in ("20; rm -rf /", "20M && id", None, True, ["20"]):
+            with patch.object(self.agent.shell, "bash") as mock_bash:
+                res = self.agent.tool_clean_system_logs(max_size_mb=bad_value)
+                self.assertFalse(res["success"])
+                self.assertIn("Invalid max_size_mb", res["output"])
+                mock_bash.assert_not_called()
 
     def test_tool_check_service_health(self):
         with patch.object(self.agent.shell, "bash", return_value={"exit_code": 0, "stdout": "unit.service failed\n---\n"}):
